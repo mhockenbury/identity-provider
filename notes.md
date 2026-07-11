@@ -190,6 +190,36 @@ open http://localhost:3000
 - **Dev proxy** in `vite.config.ts` rewrites `/api/docs` → `:8083/` and `/api/admin` → `:8080/admin/api/` so the SPA calls same-origin and we dodge CORS in dev.
 - **Prod / non-proxied dev**: docs-api + IdP admin API honor `ALLOWED_ORIGINS` via `go-chi/cors`.
 
+## Security scanning
+
+Layered local vuln scan via `make security-scan` (static, no services) +
+`make sec-dast` (needs `make dev-up`). Reports land in `sec-reports/` (gitignored).
+
+| Layer | Tool | Target | Notes |
+|-------|------|--------|-------|
+| Reachable CVEs (deps + stdlib) | govulncheck | Go code | Only flags vulns your code *calls* — low noise |
+| Insecure code patterns | gosec | Go code | crypto/SQLi/redirect/cookie checks |
+| FS: deps + secrets + Dockerfile | trivy fs | repo | Flags *any* vulnerable dep version (broader than govulncheck) |
+| Container images | trivy image | compose images | postgres/openfga base-image CVEs |
+| Frontend deps | npm audit | web/ | — |
+| Live HTTP surface | ZAP baseline | running app | passive; drive OAuth flow through ZAP as proxy for deeper coverage |
+
+- Install: `make sec-tools` (govulncheck + gosec via `go install`). Trivy is not
+  go-installable — official script to `~/.local/bin` (no sudo). ZAP runs via Docker.
+- **gosec false positives are suppressed with annotated `#nosec <RULE> -- reason`.**
+  When adding one alongside an existing `NOSONAR` comment, put `#nosec` FIRST
+  (`// #nosec G710 NOSONAR S5146 -- ...`) — gosec won't detect the directive
+  if `NOSONAR` precedes it.
+- Complements SonarCloud (see `sonar/README.md`), which covers different rules.
+
+**Baseline (2026-07-10, first full scan):** govulncheck 0 · gosec 0 · npm audit 0.
+Toolchain pinned `go1.25.12` (was 1.25.0 → cleared 26 reachable stdlib CVEs).
+react-router 7.14.2→7.15.0, x/crypto→0.52.0, x/net→0.55.0. All 14 gosec
+findings triaged to 0 (6 open-redirects verified allowlist-safe; rest were
+false positives). Remaining trivy fs/image findings are unreachable deps +
+base-image CVEs — acceptable for a local-only lab; revisit gorilla/csrf
+CVE-2025-47909 (no fix yet, and we *do* use CSRF) when a patch ships.
+
 ## References
 
 - **In-repo:**
