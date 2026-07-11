@@ -22,10 +22,11 @@ import (
 // so the flow can be unit-tested without a DB. Production wiring passes
 // the real store adapters in cmd/idp.
 type AuthorizeConfig struct {
-	Clients      ClientStore
-	Consent      consent.Store
-	AuthCodes    AuthCodeStore
-	CodeTTL      time.Duration
+	Clients   ClientStore
+	Consent   consent.Store
+	AuthCodes AuthCodeStore
+	Users     UserStore
+	CodeTTL   time.Duration
 	// CurrentSessionUser returns the logged-in user's UUID, or uuid.Nil +
 	// false if the request is anonymous. Typically reads the session from
 	// the request context (populated by the session middleware).
@@ -38,21 +39,28 @@ type ClientStore interface {
 	GetByID(ctx context.Context, id string) (clients.Client, error)
 }
 
+// UserStore is the subset the /authorize handler needs: the is_admin flag
+// gates the `admin` scope, so consent + code issuance operate on the
+// scopes the user is actually eligible for (see consent.EffectiveScopes).
+type UserStore interface {
+	IsAdmin(ctx context.Context, id uuid.UUID) (bool, error)
+}
+
 // Authorize handles GET /authorize. This is the protocol glue that
 // pulls together session, consent, and code issuance to walk the user
 // through the auth-code flow.
 //
 // Per RFC 6749 §4.1.1 + OIDC Core §3.1.2.1. Flow:
 //
-//   1. Validate client_id + redirect_uri. If either is bad, we CANNOT
-//      redirect the error back to the client (that's what the attacker
-//      would want us to do) — render a plain error page instead.
-//   2. Validate the rest of the params. From here on, errors redirect
-//      to redirect_uri with ?error=...&state=... per §4.1.2.1.
-//   3. If no session, redirect to /login?return_to=<this URL>.
-//   4. If consent isn't on file for these exact scopes, redirect to
-//      /consent?... passing enough state to continue the flow.
-//   5. Issue a code, redirect to redirect_uri with ?code=...&state=...
+//  1. Validate client_id + redirect_uri. If either is bad, we CANNOT
+//     redirect the error back to the client (that's what the attacker
+//     would want us to do) — render a plain error page instead.
+//  2. Validate the rest of the params. From here on, errors redirect
+//     to redirect_uri with ?error=...&state=... per §4.1.2.1.
+//  3. If no session, redirect to /login?return_to=<this URL>.
+//  4. If consent isn't on file for these exact scopes, redirect to
+//     /consent?... passing enough state to continue the flow.
+//  5. Issue a code, redirect to redirect_uri with ?code=...&state=...
 func Authorize(cfg AuthorizeConfig) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		q := r.URL.Query()
@@ -141,29 +149,48 @@ func Authorize(cfg AuthorizeConfig) http.HandlerFunc {
 			return
 		}
 
-		// Step 4: consent. Re-prompt if the scope set isn't fully covered
-		// by prior consent.
-		ok, err := cfg.Consent.HasScopes(r.Context(), userID, clientID, scopes)
+		// Reduce the requested scopes to what this user is eligible for
+		// (drops `admin` for non-admins). Consent + code issuance operate
+		// on THIS set, not the raw request — otherwise a non-admin who
+		// requests `admin` would loop: consent stores the reduced set,
+		// /authorize re-checks the full set, never matches, re-prompts.
+		isAdmin, err := cfg.Users.IsAdmin(r.Context(), userID)
+		if err != nil {
+			slog.ErrorContext(r.Context(), "authorize: is_admin lookup", "err", err)
+			redirectError(w, r, redirectURI, state, "server_error", "user lookup failed")
+			return
+		}
+		effScopes := consent.EffectiveScopes(scopes, isAdmin)
+		if dropped := consent.DroppedScopes(scopes, isAdmin); len(dropped) > 0 {
+			slog.InfoContext(r.Context(), "authorize: dropped ineligible scopes",
+				"user_id", userID, "client_id", clientID, "dropped", dropped)
+		}
+
+		// Step 4: consent. Re-prompt if the eligible scope set isn't fully
+		// covered by prior consent.
+		ok, err := cfg.Consent.HasScopes(r.Context(), userID, clientID, effScopes)
 		if err != nil {
 			slog.ErrorContext(r.Context(), "authorize: consent check", "err", err)
 			redirectError(w, r, redirectURI, state, "server_error", "consent check failed")
 			return
 		}
 		if !ok {
-			consentURL := buildConsentURL(r.URL.RequestURI(), clientID, redirectURI, state, scopes)
+			// Show the user only the scopes they can actually grant.
+			consentURL := buildConsentURL(r.URL.RequestURI(), clientID, redirectURI, state, effScopes)
 			http.Redirect(w, r, consentURL, http.StatusFound)
 			return
 		}
 
 		// Step 5: issue code. Persist everything /token will need later:
-		// the user, PKCE challenge, scopes, nonce.
+		// the user, PKCE challenge, scopes, nonce. Scopes are the eligible
+		// set so the minted token never carries a scope we withheld.
 		code, err := cfg.AuthCodes.Issue(r.Context(), NewAuthCodeInput{
 			ClientID:            clientID,
 			UserID:              userID,
 			RedirectURI:         redirectURI,
 			CodeChallenge:       codeChallenge,
 			CodeChallengeMethod: codeChallengeMethod,
-			Scopes:              scopes,
+			Scopes:              effScopes,
 			Resource:            resource,
 			Nonce:               nonce,
 		}, cfg.CodeTTL)

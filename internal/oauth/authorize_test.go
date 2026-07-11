@@ -48,6 +48,16 @@ func (f *fakeConsentStore) Grant(ctx context.Context, u uuid.UUID, c string, sco
 // Assert our fake actually satisfies the interface we import.
 var _ consent.Store = (*fakeConsentStore)(nil)
 
+type fakeUserStore struct {
+	isAdmin bool
+}
+
+func (f *fakeUserStore) IsAdmin(ctx context.Context, id uuid.UUID) (bool, error) {
+	return f.isAdmin, nil
+}
+
+var _ oauth.UserStore = (*fakeUserStore)(nil)
+
 type fakeCodeStore struct {
 	lastIn oauth.NewAuthCodeInput
 	code   string
@@ -90,6 +100,7 @@ func newAuthorizeFixture(loggedIn bool, hasConsent bool) (oauth.AuthorizeConfig,
 		Clients:   &fakeClientStore{client: buildTestClient()},
 		Consent:   &fakeConsentStore{has: hasConsent},
 		AuthCodes: codes,
+		Users:     &fakeUserStore{isAdmin: false},
 		CodeTTL:   time.Minute,
 		CurrentSessionUser: func(r *http.Request) (uuid.UUID, bool) {
 			if loggedIn {
@@ -318,5 +329,118 @@ func TestAuthorize_NoConsentPivotsToConsent(t *testing.T) {
 	if q.Get("return_to") == "" || q.Get("client_id") != "localdev" ||
 		q.Get("redirect_uri") == "" || q.Get("scope") == "" {
 		t.Errorf("consent URL missing required params: %v", q)
+	}
+}
+
+// --- admin-scope gating (consent-loop regression) ---
+
+// adminScopeURL is goodAuthorizeURL but requesting the `admin` scope too.
+func adminScopeURL() string {
+	v := url.Values{}
+	v.Set("response_type", "code")
+	v.Set("client_id", "localdev")
+	v.Set("redirect_uri", "http://localhost:5173/callback")
+	v.Set("scope", "openid email admin")
+	v.Set("resource", "docs-api")
+	v.Set("state", "xyz")
+	v.Set("code_challenge", "E9Melhoa2OwvFrEMTJguCHaoeK1t8URWbuGJSstw-cM")
+	v.Set("code_challenge_method", "S256")
+	v.Set("nonce", "n-0S6_WzA2Mj")
+	return "/authorize?" + v.Encode()
+}
+
+// adminAwareConfig builds a config whose client allows the admin scope
+// and whose consent store already has the given scopes on file.
+func adminAwareConfig(isAdmin bool, consented []string) (oauth.AuthorizeConfig, *fakeCodeStore) {
+	client := buildTestClient()
+	client.AllowedScopes = append(client.AllowedScopes, "admin")
+	codes := &fakeCodeStore{}
+	cfg := oauth.AuthorizeConfig{
+		Clients:   &fakeClientStore{client: client},
+		Consent:   &fakeScopeConsentStore{consented: consented},
+		AuthCodes: codes,
+		Users:     &fakeUserStore{isAdmin: isAdmin},
+		CodeTTL:   time.Minute,
+		CurrentSessionUser: func(r *http.Request) (uuid.UUID, bool) {
+			return uuid.New(), true
+		},
+	}
+	return cfg, codes
+}
+
+// fakeScopeConsentStore does a real subset check so the regression test
+// exercises the actual "requested ⊆ consented" logic, not a fixed bool.
+type fakeScopeConsentStore struct {
+	consented []string
+}
+
+func (f *fakeScopeConsentStore) HasScopes(_ context.Context, _ uuid.UUID, _ string, scopes []string) (bool, error) {
+	for _, want := range scopes {
+		found := false
+		for _, have := range f.consented {
+			if have == want {
+				found = true
+				break
+			}
+		}
+		if !found {
+			return false, nil
+		}
+	}
+	return true, nil
+}
+func (f *fakeScopeConsentStore) Grant(_ context.Context, _ uuid.UUID, _ string, _ []string) error {
+	return nil
+}
+
+// THE regression: a non-admin who already consented to the reduced set
+// [openid email] must NOT be re-prompted when the request also asks for
+// `admin`. Before the fix, /authorize checked consent against the full
+// requested set (incl. admin), never matched, and looped back to
+// /consent forever. Now it checks against the eligible set, so the code
+// is issued — and the issued scopes must exclude admin (no leak).
+func TestAuthorize_NonAdminRequestingAdmin_DoesNotLoop(t *testing.T) {
+	cfg, codes := adminAwareConfig(false, []string{"openid", "email"})
+	h := oauth.Authorize(cfg)
+
+	rec := httptest.NewRecorder()
+	h.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, adminScopeURL(), nil))
+
+	loc, _ := url.Parse(rec.Header().Get("Location"))
+	if loc.Path == "/consent" {
+		t.Fatalf("looped back to /consent — the consent-loop bug is present")
+	}
+	if loc.Query().Get("code") == "" {
+		t.Fatalf("no code issued; redirect = %v", loc)
+	}
+	// Issued scopes must have dropped admin.
+	for _, s := range codes.lastIn.Scopes {
+		if s == "admin" {
+			t.Errorf("issued code carries admin scope for a non-admin: %v", codes.lastIn.Scopes)
+		}
+	}
+}
+
+// An admin requesting admin, already consented to it, gets a code that
+// KEEPS the admin scope.
+func TestAuthorize_AdminRequestingAdmin_KeepsScope(t *testing.T) {
+	cfg, codes := adminAwareConfig(true, []string{"openid", "email", "admin"})
+	h := oauth.Authorize(cfg)
+
+	rec := httptest.NewRecorder()
+	h.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, adminScopeURL(), nil))
+
+	loc, _ := url.Parse(rec.Header().Get("Location"))
+	if loc.Query().Get("code") == "" {
+		t.Fatalf("admin got no code; redirect = %v", loc)
+	}
+	hasAdmin := false
+	for _, s := range codes.lastIn.Scopes {
+		if s == "admin" {
+			hasAdmin = true
+		}
+	}
+	if !hasAdmin {
+		t.Errorf("admin's issued code dropped the admin scope: %v", codes.lastIn.Scopes)
 	}
 }

@@ -793,6 +793,7 @@ func runServe() error {
 		Clients:   clientStore,
 		Consent:   consentStore,
 		AuthCodes: codeStore,
+		Users:     userAdminAdapter{store: userStore},
 		CodeTTL:   oauth.DefaultCodeTTL,
 		CurrentSessionUser: func(r *nethttp.Request) (uuid.UUID, bool) {
 			sess := myhttp.SessionFromContext(r.Context())
@@ -971,6 +972,20 @@ func (a *clientLookupAdapter) GetByID(ctx context.Context, id string) (myhttp.Cl
 		return myhttp.ClientDisplay{}, err
 	}
 	return myhttp.ClientDisplay{ID: c.ID, RedirectURIs: c.RedirectURIs}, nil
+}
+
+// userAdminAdapter bridges users.Store → oauth.UserStore, exposing just
+// the is_admin flag /authorize needs to gate the `admin` scope.
+type userAdminAdapter struct {
+	store users.Store
+}
+
+func (a userAdminAdapter) IsAdmin(ctx context.Context, id uuid.UUID) (bool, error) {
+	u, err := a.store.GetByID(ctx, id)
+	if err != nil {
+		return false, err
+	}
+	return u.IsAdmin, nil
 }
 
 // userInfoAdapter bridges *users.PostgresStore → oauth.UserInfoLookup,

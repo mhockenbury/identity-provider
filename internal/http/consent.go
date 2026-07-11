@@ -59,7 +59,9 @@ type consentPage struct {
 // if the user isn't logged in.
 //
 // Required query params:
-//   client_id, redirect_uri, scope (space-separated), return_to
+//
+//	client_id, redirect_uri, scope (space-separated), return_to
+//
 // Optional: state
 //
 // The /authorize handler passes all of these through — /consent is
@@ -174,19 +176,20 @@ func ConsentPOST(cfg ConsentConfig) http.HandlerFunc {
 			// don't get the scope, which the admin API will then reject
 			// at request time. Cleaner UX than a "you can't have admin"
 			// error page on the consent screen.
-			grantScopes := scopes
-			if containsExact(scopes, "admin") {
-				u, err := cfg.Users.GetByID(r.Context(), sess.UserID)
-				if err != nil {
-					slog.ErrorContext(r.Context(), "consent: get user for admin gate", "err", err)
-					http.Error(w, "internal error", http.StatusInternalServerError)
-					return
-				}
-				if !u.IsAdmin {
-					grantScopes = filterScope(scopes, "admin")
-					slog.InfoContext(r.Context(), "consent: dropped admin scope (user not admin)",
-						"user_id", sess.UserID, "client_id", clientID)
-				}
+			//
+			// Uses consent.EffectiveScopes — THE shared grantability rule,
+			// identical to what /authorize checks against. If these two
+			// ever diverged, approve would loop back to /authorize forever.
+			u, err := cfg.Users.GetByID(r.Context(), sess.UserID)
+			if err != nil {
+				slog.ErrorContext(r.Context(), "consent: get user for admin gate", "err", err)
+				http.Error(w, "internal error", http.StatusInternalServerError)
+				return
+			}
+			grantScopes := consent.EffectiveScopes(scopes, u.IsAdmin)
+			if dropped := consent.DroppedScopes(scopes, u.IsAdmin); len(dropped) > 0 {
+				slog.InfoContext(r.Context(), "consent: dropped ineligible scopes",
+					"user_id", sess.UserID, "client_id", clientID, "dropped", dropped)
 			}
 			if err := cfg.Consent.Grant(r.Context(), sess.UserID, clientID, grantScopes); err != nil {
 				slog.ErrorContext(r.Context(), "consent grant", "err", err)
