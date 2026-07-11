@@ -43,6 +43,9 @@ export function AdminLayout() {
         <NavLink to="/admin/clients" className={linkClass}>
           Clients
         </NavLink>
+        <NavLink to="/admin/permissions" className={linkClass}>
+          Permissions
+        </NavLink>
         <NavLink to="/admin/outbox" className={linkClass}>
           Outbox
         </NavLink>

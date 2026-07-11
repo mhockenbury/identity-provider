@@ -186,7 +186,10 @@ Sources:
    to the docs model — the IdP core stays app-agnostic. FGA client wired
    into the idp server from `OPENFGA_*` env (nil-safe: unset store → 503,
    rest of admin API unaffected). Handler integration-tested in
-   `internal/http/admin/permissions_test.go`. **UI still to build.**
+   `internal/http/admin/permissions_test.go`. **UI done**:
+   `web/src/admin/PermissionsAdmin.tsx` at `/admin/permissions` — by-user /
+   by-resource modes, direct/inherited badges. Verified end-to-end through
+   the running server via the admin PKCE flow.
 4. **Editor** via outbox `PermissionGranted/Revoked` events (adds `ActorID`).
 5. **Audit log** — table + API + timeline UI.
 6. **Explainer** (Check-guided walk → Expand-exhaustive stretch).

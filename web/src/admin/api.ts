@@ -254,3 +254,41 @@ export async function deleteClient(
     throw new Error(`HTTP ${r.status}: ${body || r.statusText}`);
   }
 }
+
+// --- permissions (inspector) ---
+
+// A single grant returned by the inspector: who has what on which
+// resource, and whether it's a direct tuple or inherited (via
+// ownership / parent folder / group membership).
+export type PermissionRow = {
+  user: string; // "user:<uuid>"
+  relation: string; // "viewer" | "editor" | "owner" | ...
+  resource: string; // "document:d1"
+  source: "direct" | "inherited";
+};
+
+// listPermissionsByUser answers "what can this user access?".
+// userID is a bare UUID (the API also accepts "user:<uuid>").
+export async function listPermissionsByUser(
+  fetch: AuthedFetch,
+  userID: string,
+): Promise<PermissionRow[]> {
+  const r = await fetch(
+    `${BASE}/permissions?user=${encodeURIComponent(userID)}`,
+  );
+  const body = await parseOrThrow<{ permissions: PermissionRow[] }>(r);
+  return body.permissions;
+}
+
+// listPermissionsByResource answers "who can touch this resource?".
+// resource is a full "type:id" string, e.g. "document:d1".
+export async function listPermissionsByResource(
+  fetch: AuthedFetch,
+  resource: string,
+): Promise<PermissionRow[]> {
+  const r = await fetch(
+    `${BASE}/permissions?resource=${encodeURIComponent(resource)}`,
+  );
+  const body = await parseOrThrow<{ permissions: PermissionRow[] }>(r);
+  return body.permissions;
+}

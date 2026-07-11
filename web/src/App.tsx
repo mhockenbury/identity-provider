@@ -36,6 +36,7 @@ import { UsersAdmin } from "./admin/UsersAdmin";
 import { GroupsAdmin } from "./admin/GroupsAdmin";
 import { ClientsAdmin } from "./admin/ClientsAdmin";
 import { OutboxAdmin } from "./admin/OutboxAdmin";
+import { PermissionsAdmin } from "./admin/PermissionsAdmin";
 
 const queryClient = new QueryClient({
   defaultOptions: {
@@ -85,6 +86,7 @@ function AdminRoutes() {
           <Route path="users" element={<UsersAdmin />} />
           <Route path="groups" element={<GroupsAdmin />} />
           <Route path="clients" element={<ClientsAdmin />} />
+          <Route path="permissions" element={<PermissionsAdmin />} />
           <Route path="outbox" element={<OutboxAdmin />} />
         </Route>
       </Route>
