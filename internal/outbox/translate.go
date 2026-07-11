@@ -47,7 +47,8 @@ type TupleOp struct {
 // logging. Every event type needs a case here; an unknown type is a
 // programming error (we built the event, failed to teach the translator).
 //
-// The FGA model this targets lives in migrations/fga/model.fga:
+// The FGA model this targets lives in internal/fga/model/ (module
+// core.fga):
 //
 //	type group
 //	  relations

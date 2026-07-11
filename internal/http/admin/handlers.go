@@ -12,6 +12,7 @@ import (
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
+	openfgaclient "github.com/openfga/go-sdk/client"
 
 	"github.com/mhockenbury/identity-provider/internal/clients"
 	"github.com/mhockenbury/identity-provider/internal/outbox"
@@ -27,6 +28,12 @@ type Deps struct {
 	Users   users.Store
 	Groups  *users.GroupStore
 	Clients clients.Store
+
+	// FGA is the OpenFGA client for the permission inspector. Optional:
+	// nil when OPENFGA_STORE_ID is unset (local dev without FGA). The
+	// permission endpoints check for nil and return 503; every other
+	// admin endpoint ignores it.
+	FGA *openfgaclient.OpenFgaClient
 }
 
 // MaxAttempts is the worker's poison-pill threshold. Mirrored here so
@@ -59,6 +66,8 @@ func Handler(d Deps) http.Handler {
 	r.Get("/outbox", listOutbox(d))
 	r.Post("/outbox/{id}/retry", retryOutbox(d))
 	r.Delete("/outbox/{id}", purgeOutbox(d))
+
+	r.Get("/permissions", listPermissions(d))
 
 	r.Get("/clients", listClients(d))
 	r.Post("/clients", createClient(d))

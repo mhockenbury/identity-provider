@@ -5,8 +5,9 @@ package fga
 // so callers can write `fga.TypeUser + uid.String()` without manually
 // adding the separator and risking a typo.
 //
-// The strings here MUST match the type names in internal/fga/model.fga.
-// If you add a type to model.fga, add a const here.
+// The strings here MUST match the type names across the modules in
+// internal/fga/model/ (core.fga: user, group; docs.fga: folder,
+// document). If you add a type to a module, add a const here.
 const (
 	TypeUser     = "user:"
 	TypeGroup    = "group:"
@@ -15,7 +16,8 @@ const (
 )
 
 // Relation names referenced in Check, Write, and tuple construction.
-// Same source-of-truth note as Type*: must match model.fga.
+// Same source-of-truth note as Type*: must match the module files in
+// internal/fga/model/.
 const (
 	RelOwner  = "owner"
 	RelEditor = "editor"

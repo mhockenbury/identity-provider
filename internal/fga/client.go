@@ -13,11 +13,11 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"strings"
 
 	openfga "github.com/openfga/go-sdk"
 	"github.com/openfga/go-sdk/client"
 	"github.com/openfga/go-sdk/credentials"
-	"github.com/openfga/language/pkg/go/transformer"
 )
 
 // Config is the minimal set of fields needed to build a client. Fields
@@ -72,22 +72,20 @@ func CreateStore(ctx context.Context, c *client.OpenFgaClient, name string) (str
 	return resp.Id, nil
 }
 
-// UploadModelFromDSL parses a DSL model (string contents of a .fga file)
-// and uploads it as a new authorization model. Returns the model ID.
+// UploadModelJSON uploads a pre-combined authorization model (JSON, as
+// produced by fga.CombinedModelJSON from the modular DSL) and returns the
+// new model ID.
 //
-// `idp fga init` calls this after CreateStore. Subsequent model changes
-// would be a separate `idp fga update-model` workflow (not implemented;
-// updating a model creates a new version, old tuples still work against
-// it because FGA preserves backward-compatible model edits).
-func UploadModelFromDSL(ctx context.Context, c *client.OpenFgaClient, dsl string) (string, error) {
-	jsonModel, err := transformer.TransformDSLToJSON(dsl)
-	if err != nil {
-		return "", fmt.Errorf("parse DSL: %w", err)
-	}
-
+// `idp fga init` calls this after CreateStore. The model arrives already
+// in JSON because modular models are combined + protojson-marshalled in
+// model.go — no DSL parse step here. Subsequent model changes would be a
+// separate `idp fga update-model` workflow (not implemented; updating a
+// model creates a new version, and old tuples still work against it
+// because FGA preserves backward-compatible model edits).
+func UploadModelJSON(ctx context.Context, c *client.OpenFgaClient, modelJSON string) (string, error) {
 	var body openfga.WriteAuthorizationModelRequest
-	if err := json.Unmarshal([]byte(jsonModel), &body); err != nil {
-		return "", fmt.Errorf("unmarshal DSL json: %w", err)
+	if err := json.Unmarshal([]byte(modelJSON), &body); err != nil {
+		return "", fmt.Errorf("unmarshal model json: %w", err)
 	}
 
 	resp, err := c.WriteAuthorizationModel(ctx).Body(body).Execute()
@@ -166,6 +164,134 @@ func Check(ctx context.Context, c *client.OpenFgaClient, user, relation, object 
 		return false, nil
 	}
 	return *resp.Allowed, nil
+}
+
+// ListObjects returns every object of objectType that user has the given
+// relation to — the effective (inheritance-resolved) set, not just
+// directly-written tuples. Used by the permission inspector to build a
+// user's "what can they access" rows. See docs/authz-control-plane.md.
+//
+// objectType is the bare type name ("document"), NOT a fga.Type* prefix
+// (which includes the trailing colon). Returned objects are full
+// "type:id" strings ("document:d1"), consistent with what Check takes.
+//
+// Cost note: this is ONE relation on ONE type per call. A full
+// per-user matrix is O(types × relations) of these — the inspector
+// paginates + scopes rather than fanning out unbounded.
+func ListObjects(ctx context.Context, c *client.OpenFgaClient, user, relation, objectType string) ([]string, error) {
+	resp, err := c.ListObjects(ctx).Body(client.ClientListObjectsRequest{
+		User:     user,
+		Relation: relation,
+		Type:     objectType,
+	}).Execute()
+	if err != nil {
+		return nil, fmt.Errorf("openfga: list objects: %w", err)
+	}
+	return resp.Objects, nil
+}
+
+// ListUsers returns every user (of the given userTypes) that has the
+// relation to object — the inverse of ListObjects. Used by the inspector
+// to build a resource's "who can touch this" columns.
+//
+// object is a full "type:id" string ("document:d1"). userTypes are bare
+// type names to include in the result ("user", "group"); at least one is
+// required. Returned users are full identifiers: direct users come back
+// as "user:alice"; usersets as "group:eng#member".
+//
+// The OpenFGA ListUsers API accepts EXACTLY ONE user-type filter per
+// call (a documented constraint we hit in testing), so this wrapper
+// issues one call per requested type and merges the results — presenting
+// a single logical "users + groups" query to callers.
+func ListUsers(ctx context.Context, c *client.OpenFgaClient, object, relation string, userTypes ...string) ([]string, error) {
+	objType, objID, ok := strings.Cut(object, ":")
+	if !ok {
+		return nil, fmt.Errorf("fga: list users: object %q is not type:id", object)
+	}
+	if len(userTypes) == 0 {
+		return nil, fmt.Errorf("fga: list users: at least one user type required")
+	}
+
+	var out []string
+	obj := openfga.FgaObject{Type: objType, Id: objID}
+	for _, ut := range userTypes {
+		resp, err := c.ListUsers(ctx).Body(client.ClientListUsersRequest{
+			Object:      obj,
+			Relation:    relation,
+			UserFilters: []openfga.UserTypeFilter{{Type: ut}},
+		}).Execute()
+		if err != nil {
+			return nil, fmt.Errorf("openfga: list users (type %q): %w", ut, err)
+		}
+		for _, u := range resp.Users {
+			out = append(out, formatUser(u))
+		}
+	}
+	return out, nil
+}
+
+// formatUser renders an SDK User result back into the "type:id" /
+// "type:id#relation" string form we use everywhere else. A ListUsers
+// result is one of: a concrete object, a userset, or a typed wildcard.
+func formatUser(u openfga.User) string {
+	switch {
+	case u.Object != nil:
+		return u.Object.Type + ":" + u.Object.Id
+	case u.Userset != nil:
+		return u.Userset.Type + ":" + u.Userset.Id + "#" + u.Userset.Relation
+	case u.Wildcard != nil:
+		return u.Wildcard.Type + ":*"
+	default:
+		return ""
+	}
+}
+
+// DirectTuple is a single stored relationship tuple as returned by Read.
+// Unlike ListObjects/ListUsers (which return the *effective*,
+// inheritance-resolved set), Read returns only tuples that were
+// explicitly written. The inspector uses this to label a grant as
+// "direct" vs "inherited".
+type DirectTuple struct {
+	User     string
+	Relation string
+	Object   string
+}
+
+// ReadTuples returns the directly-written tuples matching the given
+// filter. Any of user/relation/object may be empty to widen the match
+// (e.g. object="document:d1", others empty → every direct grant on d1).
+// This is exact-match on whatever fields are set — it does NOT resolve
+// inheritance or group expansion (that's ListObjects/ListUsers).
+//
+// Pagination note: this reads only the first page. For the inspector's
+// per-resource view that's fine (a single doc has few direct tuples);
+// a full-store dump would need to follow the continuation token.
+func ReadTuples(ctx context.Context, c *client.OpenFgaClient, user, relation, object string) ([]DirectTuple, error) {
+	body := client.ClientReadRequest{}
+	if user != "" {
+		body.User = &user
+	}
+	if relation != "" {
+		body.Relation = &relation
+	}
+	if object != "" {
+		body.Object = &object
+	}
+
+	resp, err := c.Read(ctx).Body(body).Execute()
+	if err != nil {
+		return nil, fmt.Errorf("openfga: read: %w", err)
+	}
+	out := make([]DirectTuple, 0, len(resp.Tuples))
+	for _, tk := range resp.Tuples {
+		key := tk.GetKey()
+		out = append(out, DirectTuple{
+			User:     key.User,
+			Relation: key.Relation,
+			Object:   key.Object,
+		})
+	}
+	return out, nil
 }
 
 // ErrStoreNotConfigured is returned when a caller that needs a

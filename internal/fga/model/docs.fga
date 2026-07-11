@@ -1,14 +1,9 @@
-model
-  schema 1.1
+module docs
 
-# user — primitive identity, no relations of its own.
-type user
-
-# group — a named collection of users. Members come in via the
-# outbox-produced tuples (user:<id>, member, group:<id>).
-type group
-  relations
-    define member: [user]
+# docs — the docs-api app's resource model. Owned by that app, not the
+# IdP core. It reuses `user` and `group#member` from the core module.
+# A new app that onboards adds its own module file the same way (see
+# docs/authz-control-plane.md, Decision 1).
 
 # folder — can contain other folders (nesting) or documents.
 #

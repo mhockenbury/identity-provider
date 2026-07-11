@@ -1,0 +1,14 @@
+module core
+
+# core — IdP-owned shared primitives. These types are reused by every
+# app module. Only the IdP writes to them (user identity + group
+# membership, the latter synced via the outbox worker).
+
+# user — primitive identity, no relations of its own.
+type user
+
+# group — a named collection of users. Members come in via the
+# outbox-produced tuples (user:<id>, member, group:<id>).
+type group
+  relations
+    define member: [user]

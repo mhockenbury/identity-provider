@@ -1,35 +1,41 @@
 // The idp binary hosts both the HTTP server and the admin CLI.
 //
 // Subcommands:
-//   idp serve                                       — run the OIDC HTTP server
-//   idp keys generate                               — create a new PENDING signing key
-//   idp keys list                                   — show all signing keys with status
-//   idp keys activate <kid>                         — transition PENDING → ACTIVE
-//   idp keys retire   <kid>                         — transition ACTIVE → RETIRED
-//   idp users create <email> <pass>                 — create a user (argon2id-hashed password)
-//   idp users list                                  — list all users (with admin flag)
-//   idp users promote <email>                       — set is_admin=true (gates `admin` scope)
-//   idp users demote <email>                        — set is_admin=false
-//   idp groups create <name>                        — create a group
-//   idp groups list                                  — list all groups
-//   idp groups add-member <group> <user-email>       — add user to group (enqueues outbox event)
-//   idp groups remove-member <group> <user-email>    — remove user from group (enqueues outbox event)
-//   idp groups list-members <group>                  — list members of a group
-//   idp fga init                                      — bootstrap: create OpenFGA store + upload auth model
-//                                                       prints OPENFGA_STORE_ID + OPENFGA_AUTHORIZATION_MODEL_ID
-//   idp outbox list [--pending|--failed|--all]         — inspect fga_outbox rows (default: --pending)
-//   idp outbox retry <id>                              — reset attempt_count + clear last_error on a row
-//   idp outbox purge <id> [--force]                    — delete an outbox row (refuses pending rows unless --force)
+//
+//	idp serve                                       — run the OIDC HTTP server
+//	idp keys generate                               — create a new PENDING signing key
+//	idp keys list                                   — show all signing keys with status
+//	idp keys activate <kid>                         — transition PENDING → ACTIVE
+//	idp keys retire   <kid>                         — transition ACTIVE → RETIRED
+//	idp users create <email> <pass>                 — create a user (argon2id-hashed password)
+//	idp users list                                  — list all users (with admin flag)
+//	idp users promote <email>                       — set is_admin=true (gates `admin` scope)
+//	idp users demote <email>                        — set is_admin=false
+//	idp groups create <name>                        — create a group
+//	idp groups list                                  — list all groups
+//	idp groups add-member <group> <user-email>       — add user to group (enqueues outbox event)
+//	idp groups remove-member <group> <user-email>    — remove user from group (enqueues outbox event)
+//	idp groups list-members <group>                  — list members of a group
+//	idp fga init                                      — bootstrap: create OpenFGA store + upload auth model
+//	                                                    prints OPENFGA_STORE_ID + OPENFGA_AUTHORIZATION_MODEL_ID
+//	idp outbox list [--pending|--failed|--all]         — inspect fga_outbox rows (default: --pending)
+//	idp outbox retry <id>                              — reset attempt_count + clear last_error on a row
+//	idp outbox purge <id> [--force]                    — delete an outbox row (refuses pending rows unless --force)
 //
 // Env vars:
-//   DATABASE_URL                     required; e.g. postgres://idp:idp@localhost:5434/idp?sslmode=disable
-//   JWT_SIGNING_KEY_ENCRYPTION_KEY   required for keys subcommand + serve; 64 hex chars
-//   CSRF_KEY                         required for serve; 64 hex chars
-//   ISSUER_URL                       serve only; issuer string baked into tokens (default http://localhost:8080)
-//   ALLOWED_ORIGINS                  serve only; comma-separated CORS origins for /.well-known/*, /token, /userinfo
-//   HTTP_ADDR                        serve only; listen address (default :8080)
-//   SHUTDOWN_GRACE                   serve only; drain window on SIGTERM (default 15s)
-//   LOG_LEVEL                        debug|info|warn|error (default info)
+//
+//	DATABASE_URL                     required; e.g. postgres://idp:idp@localhost:5434/idp?sslmode=disable
+//	JWT_SIGNING_KEY_ENCRYPTION_KEY   required for keys subcommand + serve; 64 hex chars
+//	CSRF_KEY                         required for serve; 64 hex chars
+//	ISSUER_URL                       serve only; issuer string baked into tokens (default http://localhost:8080)
+//	ALLOWED_ORIGINS                  serve only; comma-separated CORS origins for /.well-known/*, /token, /userinfo
+//	HTTP_ADDR                        serve only; listen address (default :8080)
+//	SHUTDOWN_GRACE                   serve only; drain window on SIGTERM (default 15s)
+//	LOG_LEVEL                        debug|info|warn|error (default info)
+//	OPENFGA_API_URL                  serve only; admin permission inspector (default http://localhost:8081)
+//	OPENFGA_STORE_ID                 serve only; store from `idp fga init`. Unset → inspector disabled (503)
+//	OPENFGA_AUTHORIZATION_MODEL_ID   serve only; model from `idp fga init`
+//	OPENFGA_API_TOKEN                serve only; optional bearer token for secured OpenFGA
 package main
 
 import (
@@ -48,6 +54,7 @@ import (
 
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5/pgxpool"
+	fgaclient "github.com/openfga/go-sdk/client"
 
 	"github.com/mhockenbury/identity-provider/internal/clients"
 	"github.com/mhockenbury/identity-provider/internal/consent"
@@ -150,7 +157,11 @@ func runFGAInit() error {
 		return fmt.Errorf("rebuild client with store id: %w", err)
 	}
 
-	modelID, err := fga.UploadModelFromDSL(ctx, c, fga.ModelDSL())
+	modelJSON, err := fga.CombinedModelJSON()
+	if err != nil {
+		return fmt.Errorf("combine modular model: %w", err)
+	}
+	modelID, err := fga.UploadModelJSON(ctx, c, modelJSON)
 	if err != nil {
 		return fmt.Errorf("upload model: %w", err)
 	}
@@ -831,12 +842,28 @@ func runServe() error {
 		adminAud,
 		nil,
 	)
+	// FGA client for the permission inspector. Optional: without a store
+	// ID the inspector endpoints return "not configured" but the rest of
+	// the admin API is unaffected. A construction failure with a store ID
+	// set IS fatal — a misconfigured client would fail every request.
+	var fgaClient *fgaclient.OpenFgaClient
+	if cfg.fga.StoreID != "" {
+		fgaClient, err = fga.NewClient(cfg.fga)
+		if err != nil {
+			return fmt.Errorf("build FGA client for admin: %w", err)
+		}
+		slog.Info("admin FGA client ready", "store", cfg.fga.StoreID)
+	} else {
+		slog.Warn("OPENFGA_STORE_ID unset — admin permission inspector disabled")
+	}
+
 	adminAPIHandler := admin.Authenticate(adminVerifier, userStore)(
 		admin.Handler(admin.Deps{
 			Pool:    pool,
 			Users:   userStore,
 			Groups:  groupStore,
 			Clients: clientStore,
+			FGA:     fgaClient,
 		}),
 	)
 
@@ -862,13 +889,13 @@ func runServe() error {
 		CSRFKey:  csrfKey,
 		Secure:   secure,
 
-		Index:       myhttp.Index(indexCfg),
-		Logout:      myhttp.Logout(logoutCfg),
-		Authorize:   oauth.Authorize(authorizeCfg),
-		LoginGET:    myhttp.LoginGET(loginCfg),
-		LoginPOST:   myhttp.LoginPOST(loginCfg),
-		ConsentGET:  myhttp.ConsentGET(consentCfg),
-		ConsentPOST: myhttp.ConsentPOST(consentCfg),
+		Index:          myhttp.Index(indexCfg),
+		Logout:         myhttp.Logout(logoutCfg),
+		Authorize:      oauth.Authorize(authorizeCfg),
+		LoginGET:       myhttp.LoginGET(loginCfg),
+		LoginPOST:      myhttp.LoginPOST(loginCfg),
+		ConsentGET:     myhttp.ConsentGET(consentCfg),
+		ConsentPOST:    myhttp.ConsentPOST(consentCfg),
 		Token:          oauth.Token(tokenCfg),
 		UserInfo:       oidc.UserInfoHandler(userInfoCfg),
 		AllowedOrigins: cfg.allowedOrigins,
@@ -922,6 +949,13 @@ type serveConfig struct {
 	refreshTokenTTL time.Duration
 	shutdownGrace   time.Duration
 	logLevel        slog.Level
+
+	// fga is the OpenFGA connection for the admin permission inspector.
+	// Optional: if OPENFGA_STORE_ID is unset the server still starts and
+	// every non-permission admin endpoint works; the permission endpoints
+	// return a clear "not configured" error. Populated from the same
+	// OPENFGA_* env vars the worker + docs-api read.
+	fga fga.Config
 }
 
 // clientLookupAdapter bridges *clients.PostgresStore → http.ClientLookup.
@@ -1001,6 +1035,16 @@ func loadServeConfig() (serveConfig, error) {
 				c.allowedOrigins = append(c.allowedOrigins, o)
 			}
 		}
+	}
+
+	// OpenFGA connection for the admin permission inspector. Same vars
+	// the worker + docs-api use. StoreID/ModelID optional — see the fga
+	// field comment on serveConfig.
+	c.fga = fga.Config{
+		APIURL:               envOr("OPENFGA_API_URL", "http://localhost:8081"),
+		StoreID:              os.Getenv("OPENFGA_STORE_ID"),
+		AuthorizationModelID: os.Getenv("OPENFGA_AUTHORIZATION_MODEL_ID"),
+		APIToken:             os.Getenv("OPENFGA_API_TOKEN"),
 	}
 
 	var err error
