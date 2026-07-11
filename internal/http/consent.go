@@ -196,7 +196,10 @@ func ConsentPOST(cfg ConsentConfig) http.HandlerFunc {
 			if returnTo == "" {
 				returnTo = "/"
 			}
-			http.Redirect(w, r, returnTo, http.StatusFound)
+			// returnTo was passed through validateReturnTo() above (same-origin,
+			// path-only, leading-slash enforced); gosec's taint analysis can't
+			// follow across the assignment. Open-redirect not possible.
+			http.Redirect(w, r, returnTo, http.StatusFound) // #nosec G710 -- validateReturnTo enforces same-origin
 
 		case "deny":
 			// RFC 6749 §4.1.2.1: redirect back to the client with
@@ -212,7 +215,7 @@ func ConsentPOST(cfg ConsentConfig) http.HandlerFunc {
 			// redirectURI was already validated against client.RedirectURIs
 			// at line 165 (containsExact check); SonarCloud's dataflow
 			// can't see across the helper. Open-redirect not possible.
-			http.Redirect(w, r, u.String(), http.StatusFound) // NOSONAR S5146 — exact-match allowlist enforced upstream
+			http.Redirect(w, r, u.String(), http.StatusFound) // #nosec G710 NOSONAR S5146 -- exact-match allowlist enforced upstream
 
 		default:
 			http.Error(w, "invalid decision", http.StatusBadRequest)

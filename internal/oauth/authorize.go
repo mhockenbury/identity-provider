@@ -184,7 +184,7 @@ func Authorize(cfg AuthorizeConfig) http.HandlerFunc {
 			params.Set("state", state)
 		}
 		u.RawQuery = params.Encode()
-		http.Redirect(w, r, u.String(), http.StatusFound) // NOSONAR S5146 — exact-match allowlist enforced upstream
+		http.Redirect(w, r, u.String(), http.StatusFound) // #nosec G710 NOSONAR S5146 -- exact-match allowlist enforced upstream
 	}
 }
 
@@ -207,7 +207,9 @@ func redirectError(w http.ResponseWriter, r *http.Request, redirectURI, state, c
 		q.Set("state", state)
 	}
 	u.RawQuery = q.Encode()
-	http.Redirect(w, r, u.String(), http.StatusFound)
+	// redirectURI validated against client.RedirectURIs (exact-match) before
+	// reaching this error path; gosec's taint analysis can't see that.
+	http.Redirect(w, r, u.String(), http.StatusFound) // #nosec G710 -- exact-match allowlist enforced upstream
 }
 
 // buildConsentURL packs everything /consent needs into query params,

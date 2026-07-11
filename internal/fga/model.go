@@ -32,6 +32,8 @@ func LoadModelFromFile(path string) (string, error) {
 	if err != nil {
 		return "", err
 	}
+	// #nosec G304 -- path is a trusted operator-supplied FGA model file
+	// loaded at startup, not attacker-controlled request input.
 	b, err := os.ReadFile(abs)
 	if err != nil {
 		return "", err

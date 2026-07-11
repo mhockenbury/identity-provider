@@ -141,7 +141,10 @@ func decodePHC(encoded string) (Argon2Params, []byte, []byte, error) {
 		return Argon2Params{}, nil, nil, fmt.Errorf("%w: decode hash: %v", ErrBadPasswordHashFormat, err)
 	}
 
+	// #nosec G115 -- salt/hash are fixed argon2 sizes (16/32 bytes); len()
+	// can never exceed uint32 range.
 	params.SaltLength = uint32(len(salt))
+	// #nosec G115 -- see above; hash length is bounded by the KDF output.
 	params.KeyLength = uint32(len(hash))
 
 	return params, salt, hash, nil

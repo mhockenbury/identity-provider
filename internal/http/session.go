@@ -30,6 +30,8 @@ const (
 // SetSessionCookie attaches a Set-Cookie header establishing the session.
 // secure is true when the IdP is served over https (ISSUER_URL scheme).
 func SetSessionCookie(w http.ResponseWriter, sessionID uuid.UUID, secure bool) {
+	// #nosec G124 -- Secure is set dynamically from the ISSUER_URL scheme
+	// (https => true); gosec can't evaluate the runtime `secure` variable.
 	http.SetCookie(w, &http.Cookie{
 		Name:     SessionCookieName,
 		Value:    sessionID.String(),
@@ -47,6 +49,7 @@ func SetSessionCookie(w http.ResponseWriter, sessionID uuid.UUID, secure bool) {
 // ClearSessionCookie emits a Set-Cookie that deletes the session cookie.
 // Used on logout; Secure must match how the cookie was set.
 func ClearSessionCookie(w http.ResponseWriter, secure bool) {
+	// #nosec G124 -- Secure mirrors how the cookie was set (ISSUER_URL scheme).
 	http.SetCookie(w, &http.Cookie{
 		Name:     SessionCookieName,
 		Value:    "",

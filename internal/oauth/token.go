@@ -350,6 +350,8 @@ func handleRefresh(w http.ResponseWriter, r *http.Request, cfg TokenConfig, clie
 	// Marshal once so we can both cache and write the same bytes. The
 	// cache lookup at the top of this function consults the same body
 	// for any reuse-within-grace-window calls.
+	// #nosec G117 -- access_token/refresh_token are the OAuth 2.0 token
+	// response per RFC 6749 §5.1; they're meant to be serialized to the client.
 	body, err := json.Marshal(tokenResponse{
 		AccessToken:  accessToken,
 		TokenType:    "Bearer",
@@ -390,6 +392,7 @@ func parseBasicAuth(r *http.Request) (id, secret string, ok bool) {
 func writeTokenResponse(w http.ResponseWriter, resp tokenResponse) {
 	w.Header().Set("Content-Type", "application/json")
 	w.WriteHeader(http.StatusOK)
+	// #nosec G117 -- token fields are the RFC 6749 §5.1 response payload.
 	_ = json.NewEncoder(w).Encode(resp)
 }
 

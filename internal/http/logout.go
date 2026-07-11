@@ -58,7 +58,7 @@ func Logout(cfg LogoutConfig) http.HandlerFunc {
 		// redirect_uris and falls back to "/" on any mismatch — SonarCloud's
 		// dataflow can't see through the helper. Open-redirect not possible.
 		redirectTo := resolvePostLogoutRedirect(r, cfg.Clients)
-		http.Redirect(w, r, redirectTo, http.StatusFound) // NOSONAR S5146 — exact-match allowlist enforced in resolvePostLogoutRedirect
+		http.Redirect(w, r, redirectTo, http.StatusFound) // #nosec G710 NOSONAR S5146 -- exact-match allowlist enforced in resolvePostLogoutRedirect
 	}
 }
 

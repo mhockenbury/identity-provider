@@ -88,6 +88,8 @@ func main() {
 	}
 }
 
+// #nosec G101 -- the postgres://docs:docs@... string below is a documented
+// default dev DSN in --help text, not a real embedded credential.
 const usageText = `usage: docs-api [<command>]
 
 Commands:

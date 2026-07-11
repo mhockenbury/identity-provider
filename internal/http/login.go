@@ -104,7 +104,10 @@ func LoginPOST(cfg LoginConfig) http.HandlerFunc {
 		if returnTo == "" {
 			returnTo = "/"
 		}
-		http.Redirect(w, r, returnTo, http.StatusFound)
+		// returnTo was passed through validateReturnTo() above (same-origin,
+		// path-only, leading-slash enforced); gosec's taint analysis can't
+		// follow across the assignment. Open-redirect not possible.
+		http.Redirect(w, r, returnTo, http.StatusFound) // #nosec G710 -- validateReturnTo enforces same-origin
 	}
 }
 
