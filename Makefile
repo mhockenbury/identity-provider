@@ -2,6 +2,7 @@ export PATH := $(PATH):/usr/local/go/bin:$(HOME)/go/bin
 
 .PHONY: up down migrate migrate-docs test tidy build fmt vet web-install web-dev web-build sonar-export
 .PHONY: dev-secrets dev-reset dev-key dev-user dev-fga dev-grant dev-all dev-serve dev-up dev-down dev-status dev-logs dev-tail oauth-url dev-flow check-deps-idp up-idp-only
+.PHONY: security-scan sec-vuln sec-code sec-fs sec-images sec-web sec-dast sec-tools
 
 up:
 	docker compose up -d
@@ -414,3 +415,96 @@ oauth-url:
 dev-flow:
 	@echo "=== driving OAuth auth-code flow via curl ==="
 	@scripts/dev_flow.sh
+
+# ============================================================================
+# Security scanning
+# ============================================================================
+# Layered, best-effort local vulnerability scan. Each sub-target is independent
+# and degrades gracefully: if a tool (or Docker) is missing it prints an install
+# hint and skips rather than failing the whole run. Text reports land in
+# sec-reports/ (gitignored).
+#
+#   make security-scan   full sweep: deps + code + fs + images + web  (static)
+#   make sec-dast        active scan of the RUNNING app (needs dev-up)
+#   make sec-tools       install the Go-based scanners
+#
+# Static targets need no running services. sec-dast is separate because it
+# requires the stack up on :8080/:8083.
+
+SEC_REPORT_DIR := sec-reports
+SEC_DAST_TARGET ?= http://localhost:8080
+
+sec-tools:
+	@echo "==> installing Go security scanners (govulncheck, gosec)"
+	go install golang.org/x/vuln/cmd/govulncheck@latest
+	go install github.com/securego/gosec/v2/cmd/gosec@latest
+	@echo "==> for filesystem/image/DAST scans also install (not go-installable):"
+	@echo "    trivy   -> https://trivy.dev/latest/getting-started/installation/"
+	@echo "    nuclei  -> go install github.com/projectdiscovery/nuclei/v3/cmd/nuclei@latest"
+
+$(SEC_REPORT_DIR):
+	@mkdir -p $(SEC_REPORT_DIR)
+
+# --- Known CVEs in deps + stdlib that our code actually reaches ---------------
+sec-vuln: $(SEC_REPORT_DIR)
+	@command -v govulncheck >/dev/null || { \
+		echo "SKIP sec-vuln: govulncheck not found — run 'make sec-tools'"; exit 0; }
+	@echo "==> govulncheck (reachable CVEs in deps + stdlib)"
+	@govulncheck ./cmd/... ./internal/... | tee $(SEC_REPORT_DIR)/govulncheck.txt || true
+
+# --- Insecure code patterns: crypto misuse, SQLi, hardcoded creds, TLS --------
+sec-code: $(SEC_REPORT_DIR)
+	@command -v gosec >/dev/null || { \
+		echo "SKIP sec-code: gosec not found — run 'make sec-tools'"; exit 0; }
+	@echo "==> gosec (insecure code patterns)"
+	@# -exclude-dir web: skips vendored JS toolchain. Non-zero exit on findings
+	@# is expected; we capture the report and don't fail the aggregate run.
+	@gosec -exclude-dir=web -fmt=text -out=$(SEC_REPORT_DIR)/gosec.txt -stdout \
+		./cmd/... ./internal/... || true
+
+# --- Repo filesystem: deps, secrets, Dockerfile/IaC misconfig (Trivy) ---------
+sec-fs: $(SEC_REPORT_DIR)
+	@command -v trivy >/dev/null || { \
+		echo "SKIP sec-fs: trivy not found — https://trivy.dev/latest/getting-started/installation/"; exit 0; }
+	@echo "==> trivy fs (vulns + secrets + misconfig across the repo)"
+	@trivy fs --scanners vuln,secret,misconfig --skip-dirs web/node_modules \
+		. | tee $(SEC_REPORT_DIR)/trivy-fs.txt || true
+
+# --- Container images pulled by docker-compose (Trivy) ------------------------
+sec-images: $(SEC_REPORT_DIR)
+	@command -v trivy >/dev/null || { \
+		echo "SKIP sec-images: trivy not found — https://trivy.dev/latest/getting-started/installation/"; exit 0; }
+	@echo "==> trivy image (compose base images)"
+	@for img in $$(grep -hE '^\s*image:' docker-compose.yml | awk '{print $$2}' | sort -u); do \
+		echo "--> $$img"; \
+		trivy image --severity HIGH,CRITICAL "$$img" \
+			| tee -a $(SEC_REPORT_DIR)/trivy-images.txt || true; \
+	done
+
+# --- Frontend npm dependencies ------------------------------------------------
+sec-web: $(SEC_REPORT_DIR)
+	@[ -d web/node_modules ] || { echo "SKIP sec-web: web deps not installed — run 'make web-install'"; exit 0; }
+	@echo "==> npm audit (web dependencies)"
+	@cd web && npm audit --omit=dev | tee ../$(SEC_REPORT_DIR)/npm-audit.txt || true
+
+# --- Full static sweep (no running services needed) ---------------------------
+security-scan: sec-vuln sec-code sec-fs sec-images sec-web
+	@echo
+	@echo "=== security scan complete — reports in $(SEC_REPORT_DIR)/ ==="
+	@ls -1 $(SEC_REPORT_DIR)/ 2>/dev/null | sed 's/^/  /' || true
+	@echo
+	@echo "Next: 'make sec-dast' to actively scan the running app (needs 'make dev-up')."
+
+# --- Dynamic scan of the LIVE app (requires the stack running) ----------------
+# Uses ZAP's baseline (passive) scan via Docker by default — finds missing
+# security headers, cookie flags, info leaks without attacking. Swap in nuclei
+# for template-based checks if you prefer. Point at docs-api with:
+#   make sec-dast SEC_DAST_TARGET=http://localhost:8083
+sec-dast: $(SEC_REPORT_DIR)
+	@command -v docker >/dev/null || { echo "SKIP sec-dast: docker not found"; exit 0; }
+	@echo "==> ZAP baseline scan against $(SEC_DAST_TARGET)"
+	@echo "    (passive scan — drive the OAuth flow through ZAP as a proxy for deeper coverage)"
+	@docker run --rm --network host -v $(PWD)/$(SEC_REPORT_DIR):/zap/wrk:rw \
+		ghcr.io/zaproxy/zaproxy zap-baseline.py \
+		-t $(SEC_DAST_TARGET) -r zap-baseline.html || true
+	@echo "==> report: $(SEC_REPORT_DIR)/zap-baseline.html"

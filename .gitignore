@@ -16,3 +16,6 @@ web/node_modules
 sonar/sonarqube_issues.*
 sonar/__pycache__/
 sonar/.venv/
+
+# Security scan reports (make security-scan)
+sec-reports/

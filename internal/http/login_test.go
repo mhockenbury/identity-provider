@@ -25,6 +25,9 @@ type fakeUserStore struct {
 func (f *fakeUserStore) Create(ctx context.Context, email, password string) (users.User, error) {
 	return users.User{}, errors.New("not used in tests")
 }
+func (f *fakeUserStore) CreateWithID(ctx context.Context, id uuid.UUID, email, password string) (users.User, error) {
+	return users.User{}, errors.New("not used in tests")
+}
 func (f *fakeUserStore) GetByEmail(ctx context.Context, email string) (users.User, error) {
 	u, ok := f.users[email]
 	if !ok {

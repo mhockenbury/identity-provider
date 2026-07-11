@@ -46,6 +46,9 @@ func (m *memUserStore) GetByID(_ context.Context, id uuid.UUID) (users.User, err
 func (m *memUserStore) Create(context.Context, string, string) (users.User, error) {
 	panic("not used in tests")
 }
+func (m *memUserStore) CreateWithID(context.Context, uuid.UUID, string, string) (users.User, error) {
+	panic("not used in tests")
+}
 func (m *memUserStore) GetByEmail(context.Context, string) (users.User, error) {
 	panic("not used in tests")
 }
