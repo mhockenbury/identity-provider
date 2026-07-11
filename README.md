@@ -3,9 +3,9 @@
 > OIDC authorization server with a twist: identity changes sync to OpenFGA as relationship tuples via the outbox pattern. Subproject 2 of [sysdesign-lab](../../brain/projects/research/sysdesign-lab/status.md) — the claims-to-tuples bridge after url-shortener.
 
 **Stack:** Go 1.25, Postgres 16, OpenFGA, Vite + React + TypeScript
-**Status:** core complete — 9 backend layers + docs SPA + admin UI shipped, ~30 commits on `main`.
+**Status:** core complete — 9 backend layers + docs SPA + admin UI on `main`. An **AuthZ control-plane** layer (modular FGA models + a permissions inspector/editor admin surface) is in progress on the `authz-control-plane` branch — see [docs/authz-control-plane.md](docs/authz-control-plane.md).
 
-Deeper docs: [architecture](docs/architecture.md), [learning objectives](docs/learning_objectives.md), [tradeoffs](docs/tradeoffs.md), [RFCs](docs/rfcs.md).
+Deeper docs: [architecture](docs/architecture.md), [AuthZ control plane](docs/authz-control-plane.md), [learning objectives](docs/learning_objectives.md), [tradeoffs](docs/tradeoffs.md), [RFCs](docs/rfcs.md).
 
 ---
 
@@ -60,6 +60,12 @@ This is a protocol-and-correctness lab; numbers would be noise. Full treatment i
 | GET, POST | `/clients` (POST returns plaintext secret ONCE) |
 | GET, PATCH, DELETE | `/clients/{id}` |
 | POST | `/clients/{id}/rotate-secret` (plaintext ONCE) |
+| GET | `/permissions?user=<uuid>` — effective perms for a user (ListObjects) |
+| GET | `/permissions?resource=<type:id>` — who can touch a resource (ListUsers) |
+| POST | `/permissions` — grant a tuple (via outbox → 202) |
+| DELETE | `/permissions?user=&relation=&object=` — revoke a tuple (via outbox → 202) |
+
+The `/permissions` surface is the **AuthZ control-plane** inspector + editor: reads label each grant `direct` vs `inherited`; writes route through the outbox (so a grant/revoke is async and carries the acting admin for a future audit log). See [docs/authz-control-plane.md](docs/authz-control-plane.md).
 
 ### docs-api (`cmd/docs-api`, :8083)
 
@@ -79,7 +85,7 @@ Validates IdP-issued JWTs locally via JWKS HTTP cache; enforces scope + FGA Chec
 
 Vite + React + TypeScript SPA, two route trees, each with its own OAuth client + AuthProvider:
 - `/`, `/docs/*` — docs product UI. Client `localdev-docs`, `resource=docs-api`, scopes `openid email read:docs write:docs`. Callback `/callback`.
-- `/admin/{,users,groups,clients,outbox}` — admin UI. Client `localdev-admin`, `resource=idp-admin`, scopes `openid email admin`. Callback `/admin/callback`.
+- `/admin/{,users,groups,clients,permissions,outbox}` — admin UI. Client `localdev-admin`, `resource=idp-admin`, scopes `openid email admin`. Callback `/admin/callback`. The `permissions` tab is the FGA inspector/editor (by-user / by-resource views, grant form, per-row revoke).
 
 Per-tree `<AuthProvider>` with namespaced sessionStorage prefixes (`oidc.docs:` / `oidc.admin:`) so concurrent PKCE/state/nonce don't collide. Tokens stay in-memory only.
 
@@ -175,7 +181,7 @@ erDiagram
     }
 ```
 
-`refresh_tokens.rotated_from` is nullable so the future family-graph reuse-detection drops in without migration. `signing_keys` enforces "at most one active" via partial unique index `signing_keys_one_active_idx`. `fga_outbox` is the protagonist — written in the same tx as the identity change, drained asynchronously.
+`refresh_tokens.rotated_from` is nullable so the future family-graph reuse-detection drops in without migration. `signing_keys` enforces "at most one active" via partial unique index `signing_keys_one_active_idx` — which is why the Go tests run against a separate `idp_test` database (a dev-activated key would otherwise trip the tests; see §9 Testing). `fga_outbox` is the protagonist — written in the same tx as the identity change, drained asynchronously, and now also the write path for permission grants/revokes (event types `permission_granted`/`permission_revoked`).
 
 ## 5. Architecture
 
@@ -205,7 +211,7 @@ flowchart LR
 - **`outbox-worker`** — claims batches via `SELECT FOR UPDATE SKIP LOCKED`, translates events to OpenFGA tuple ops (per-tuple coalescing across a batch), idempotent on replay (`OnDuplicateWrites=ignore`).
 - **`docs-api`** — separate binary so the "downstream service" lesson is concrete. Local JWKS cache with refresh-on-unknown-kid; scope check; FGA Check.
 - **`web`** — single SPA, two route trees. `react-oidc-context`, in-memory tokens, scope-gated nav.
-- **OpenFGA** — pinned to v1.14.2 (v1.10+ honors `OnDuplicateWrites`/`OnMissingDeletes`). External, opaque service.
+- **OpenFGA** — pinned to v1.14.2 (v1.10+ honors `OnDuplicateWrites`/`OnMissingDeletes`). External, opaque service. The authorization model is authored as **modular models** (`internal/fga/model/`: `core.fga` owns the shared `user`/`group` types; `docs.fga` owns the app's `folder`/`document` types) combined via an `fga.mod` manifest and uploaded by `idp fga init`. This keeps the IdP a control plane over shared identity primitives while each app contributes its own resource types — see [docs/authz-control-plane.md](docs/authz-control-plane.md).
 
 ### Auth code + PKCE
 
@@ -325,12 +331,14 @@ make dev-up
 #    without stopping services; Ctrl-B + arrows to navigate panes).
 make dev-tail
 
-# 6. Browser: http://localhost:5173. Log in as
+# 6. Browser: http://localhost:5173.
+#    Docs UI  — log in as the non-admin dev user:
 #      smoke-alice@example.com / correct-horse-battery-staple
-#    For admin UI: visit /admin (separate login under the admin client).
-#    First time, promote alice:
-./bin/idp users promote smoke-alice@example.com
-#    Then sign out and back in to pick up the admin scope.
+#    Admin UI — visit /admin (separate login under the admin client) as
+#    the seeded admin user (dev-all creates + promotes it):
+#      admin-alice@example.com / correct-horse-battery-staple
+#    (smoke-alice can log in to /admin but lands on the access-required
+#    gate — she lacks the admin scope, which is correct.)
 
 # 7. Stop everything
 make dev-down               # backgrounded services
@@ -345,6 +353,27 @@ For one-service-in-foreground debugging (when you want crashes to hit
 your terminal directly), `make dev-serve` runs only the IdP. The other
 two services need a manual `LOG_FORMAT=pretty ./bin/<svc>` invocation
 in that case.
+
+### Testing
+
+```bash
+make test        # Go unit + integration tests. Runs against a SEPARATE
+                 # database (idp_test), auto-created + migrated by the
+                 # test-db dependency, so tests never collide with dev
+                 # state in `idp` (notably the one-active-signing-key
+                 # constraint vs a dev-activated key). DATABASE_URL overrides.
+make test-db     # create + migrate idp_test on its own (idempotent)
+
+# Browser smoke E2E (Playwright) — opt-in, NOT part of `make test`.
+# Needs the full stack up + seeded (make up && make dev-all && make dev-up)
+# and the browser installed once: cd web && npx playwright install chromium.
+make e2e         # 4 journeys over the real OIDC flow + admin SPA:
+                 # login, admin gate, permissions inspector, grant→revoke.
+```
+
+DB integration tests skip themselves if Postgres is unreachable, so a
+bare `go test ./...` without infra still passes (it just skips those).
+Details in [web/e2e/README.md](web/e2e/README.md).
 
 ### Security scanning
 
