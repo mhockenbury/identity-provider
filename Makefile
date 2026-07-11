@@ -1,6 +1,6 @@
 export PATH := $(PATH):/usr/local/go/bin:$(HOME)/go/bin
 
-.PHONY: up down migrate migrate-docs test test-db tidy build fmt vet web-install web-dev web-build sonar-export
+.PHONY: up down migrate migrate-docs test test-db tidy build fmt vet web-install web-dev web-build e2e sonar-export
 .PHONY: dev-secrets dev-reset dev-key dev-user dev-fga dev-grant dev-all dev-serve dev-up dev-down dev-status dev-logs dev-tail oauth-url dev-flow check-deps-idp up-idp-only
 .PHONY: security-scan sec-vuln sec-code sec-fs sec-images sec-web sec-dast sec-tools
 
@@ -86,6 +86,14 @@ web-dev:
 
 web-build:
 	cd web && npm run build
+
+# Browser smoke E2E (Playwright). Needs the full stack up + seeded:
+#   make up && make dev-all && make dev-up
+# and the browser installed once: cd web && npx playwright install chromium.
+# See web/e2e/README.md. Not part of `make test` — it's slower + needs the
+# whole stack, so it's opt-in.
+e2e:
+	cd web && npm run e2e
 
 # --- SonarCloud export ---
 # Pulls every issue from the SonarCloud project into a local xlsx/csv
