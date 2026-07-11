@@ -292,3 +292,45 @@ export async function listPermissionsByResource(
   const body = await parseOrThrow<{ permissions: PermissionRow[] }>(r);
   return body.permissions;
 }
+
+// Grant/revoke write through the outbox, so both are asynchronous: the
+// API returns 202 and the tuple goes live once the worker drains the
+// row (usually sub-second). Callers should refetch after a short beat,
+// or tell the user the change is queued.
+export type TupleRef = {
+  user: string; // "user:<uuid>" or "group:<uuid>#member"
+  relation: string;
+  object: string; // "type:id"
+};
+
+export async function grantPermission(
+  fetch: AuthedFetch,
+  t: TupleRef,
+): Promise<void> {
+  const r = await fetch(`${BASE}/permissions`, {
+    method: "POST",
+    body: JSON.stringify(t),
+  });
+  if (!r.ok && r.status !== 202) {
+    const body = await r.text();
+    throw new Error(`HTTP ${r.status}: ${body || r.statusText}`);
+  }
+}
+
+export async function revokePermission(
+  fetch: AuthedFetch,
+  t: TupleRef,
+): Promise<void> {
+  const params = new URLSearchParams({
+    user: t.user,
+    relation: t.relation,
+    object: t.object,
+  });
+  const r = await fetch(`${BASE}/permissions?${params.toString()}`, {
+    method: "DELETE",
+  });
+  if (!r.ok && r.status !== 202) {
+    const body = await r.text();
+    throw new Error(`HTTP ${r.status}: ${body || r.statusText}`);
+  }
+}

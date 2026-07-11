@@ -191,7 +191,20 @@ Sources:
    by-resource modes, direct/inherited badges. Verified end-to-end through
    the running server via the admin PKCE flow.
 4. **Editor** via outbox `PermissionGranted/Revoked` events (adds `ActorID`).
-5. **Audit log** — table + API + timeline UI.
+   **Done.** `POST`/`DELETE /admin/api/permissions` enqueue grant/revoke
+   events (payload: app_id, user, relation, object, actor_id) in a tx,
+   mirroring the group-membership atomic pattern; the worker's existing
+   Translate/WriteAndDelete path applies them. Async → 202 Accepted.
+   Actor = verified token subject. `app_id` defaults to "docs" until the
+   registry lands. UI: grant form + per-row revoke in
+   `PermissionsAdmin.tsx` (inherited rows can't be revoked directly).
+   Verified full loop end-to-end: grant → worker → FGA `allowed:true` →
+   inspector shows `direct`; revoke → `allowed:false` → gone. Events +
+   handlers unit/integration-tested (`internal/outbox`,
+   `internal/http/admin/editor_test.go`).
+5. **Audit log** — table + API + timeline UI. The `actor_id` on every
+   grant/revoke event is already captured, so this is now mostly a
+   projection over processed outbox rows + a read API + timeline UI.
 6. **Explainer** (Check-guided walk → Expand-exhaustive stretch).
 7. **Model-management UI** — register/publish app modules; model/app registry.
 
