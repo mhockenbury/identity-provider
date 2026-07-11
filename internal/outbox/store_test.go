@@ -19,7 +19,7 @@ import (
 // both identity + outbox rows land, or neither does. Skipped if
 // postgres-idp isn't reachable.
 
-const defaultDSN = "postgres://idp:idp@localhost:5434/idp?sslmode=disable"
+const defaultDSN = "postgres://idp:idp@localhost:5434/idp_test?sslmode=disable"
 
 func testPool(t *testing.T) *pgxpool.Pool {
 	t.Helper()

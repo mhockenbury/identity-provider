@@ -14,7 +14,7 @@ import (
 	"github.com/mhockenbury/identity-provider/internal/tokens"
 )
 
-const defaultDSN = "postgres://idp:idp@localhost:5434/idp?sslmode=disable"
+const defaultDSN = "postgres://idp:idp@localhost:5434/idp_test?sslmode=disable"
 
 func testPool(t *testing.T) *pgxpool.Pool {
 	t.Helper()

@@ -21,7 +21,7 @@ import (
 // assert on the fga_outbox row that lands, then clean it up. Skipped if
 // postgres-idp isn't reachable.
 
-const defaultIDPDSN = "postgres://idp:idp@localhost:5434/idp?sslmode=disable"
+const defaultIDPDSN = "postgres://idp:idp@localhost:5434/idp_test?sslmode=disable"
 
 // Distinct actor UUID per test so the actor filter in outboxAfter
 // uniquely identifies the row that test enqueued — the suite runs tests

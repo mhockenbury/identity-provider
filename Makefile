@@ -1,6 +1,6 @@
 export PATH := $(PATH):/usr/local/go/bin:$(HOME)/go/bin
 
-.PHONY: up down migrate migrate-docs test tidy build fmt vet web-install web-dev web-build sonar-export
+.PHONY: up down migrate migrate-docs test test-db tidy build fmt vet web-install web-dev web-build sonar-export
 .PHONY: dev-secrets dev-reset dev-key dev-user dev-fga dev-grant dev-all dev-serve dev-up dev-down dev-status dev-logs dev-tail oauth-url dev-flow check-deps-idp up-idp-only
 .PHONY: security-scan sec-vuln sec-code sec-fs sec-images sec-web sec-dast sec-tools
 
@@ -30,11 +30,38 @@ migrate-docs:
 	@echo "==> applying docs-api migrations (goose)"
 	@goose -dir cmd/docs-api/migrations postgres "$(DOCS_DSN)" up
 
-test:
+# DB integration tests run against a SEPARATE database (idp_test) so they
+# never collide with dev state in `idp`. The classic symptom this fixes:
+# `make dev-key` activates a signing key in `idp`, then the tokens tests'
+# one-active-key constraint fails because a key is already active. With a
+# dedicated test DB, dev and tests can't step on each other.
+#
+# Tests read DATABASE_URL and fall back to the test DSN by default (see
+# each package's testPool). `make test` sets it explicitly.
+TEST_DB  := idp_test
+TEST_DSN := postgres://idp:idp@localhost:5434/$(TEST_DB)?sslmode=disable
+
+# test-db creates idp_test (idempotent) and applies every idp migration to
+# it. Run once after `make up`, or any time migrations change. Requires
+# postgres-idp to be running.
+test-db:
+	@echo "==> ensuring test database $(TEST_DB) exists"
+	@docker compose exec -T postgres-idp psql -v ON_ERROR_STOP=1 -U idp -d idp \
+		-tc "SELECT 1 FROM pg_database WHERE datname = '$(TEST_DB)'" | grep -q 1 \
+		|| docker compose exec -T postgres-idp psql -v ON_ERROR_STOP=1 -U idp -d idp \
+			-c "CREATE DATABASE $(TEST_DB)"
+	@echo "==> applying migrations to $(TEST_DB)"
+	@for f in migrations/*.sql; do \
+		echo "--> $$f"; \
+		docker compose exec -T postgres-idp psql -v ON_ERROR_STOP=1 -U idp -d $(TEST_DB) < "$$f" || exit 1; \
+	done
+
+test: test-db
 	@# web/node_modules contains a third-party package that ships a Go
 	@# file (flatted) — `go test ./...` would walk into it. Explicitly
-	@# target only our Go module roots.
-	go test ./cmd/... ./internal/...
+	@# target only our Go module roots. DATABASE_URL points the DB tests
+	@# at idp_test so they never touch dev state.
+	DATABASE_URL="$(TEST_DSN)" go test ./cmd/... ./internal/...
 
 vet:
 	go vet ./...

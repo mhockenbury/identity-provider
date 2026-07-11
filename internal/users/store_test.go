@@ -18,11 +18,14 @@ import (
 //
 // Run locally:
 //   make up
-//   make migrate
-//   DATABASE_URL=postgres://idp:idp@localhost:5434/idp?sslmode=disable \
-//       go test ./internal/users/
+//   make test-db          # creates + migrates idp_test
+//   make test             # or: go test ./internal/users/
 
-const defaultDSN = "postgres://idp:idp@localhost:5434/idp?sslmode=disable"
+// defaultDSN targets idp_test — a database SEPARATE from dev's `idp` so
+// tests never collide with dev state (e.g. a dev-activated signing key
+// vs the one-active-key constraint). `make test-db` provisions it;
+// DATABASE_URL overrides for CI.
+const defaultDSN = "postgres://idp:idp@localhost:5434/idp_test?sslmode=disable"
 
 func testPool(t *testing.T) *pgxpool.Pool {
 	t.Helper()
