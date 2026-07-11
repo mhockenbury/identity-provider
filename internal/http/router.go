@@ -85,14 +85,16 @@ func New(cfg RouterConfig) http.Handler {
 	r := chi.NewRouter()
 
 	// Middleware stack, outside-in:
-	//   RequestID   — attach X-Request-Id + propagate through request context
-	//   RealIP      — set r.RemoteAddr to the client IP (X-Forwarded-For honest)
-	//   Recoverer   — catch panics, log, return 500
-	//   accessLog   — structured JSON line per request (our own, slog-based)
-	//   Timeout     — bounded request context
+	//   RequestID       — attach X-Request-Id + propagate through request context
+	//   RealIP          — set r.RemoteAddr to the client IP (X-Forwarded-For honest)
+	//   Recoverer       — catch panics, log, return 500
+	//   securityHeaders — CSP + clickjacking/nosniff hardening on every response
+	//   accessLog       — structured JSON line per request (our own, slog-based)
+	//   Timeout         — bounded request context
 	r.Use(middleware.RequestID)
 	r.Use(middleware.RealIP)
 	r.Use(middleware.Recoverer)
+	r.Use(securityHeaders)
 	r.Use(accessLog)
 	r.Use(middleware.Timeout(requestTimeout))
 
@@ -241,6 +243,36 @@ func accessLog(next http.Handler) http.Handler {
 			"remote", r.RemoteAddr,
 			"request_id", middleware.GetReqID(r.Context()),
 		)
+	})
+}
+
+// securityHeaders sets response headers that harden the browser-facing
+// pages (login/consent/index) against clickjacking, MIME-sniffing, and
+// script injection. Flagged by the ZAP baseline scan; see notes.md.
+//
+// CSP notes: script-src is strict 'self' — the templates carry no inline
+// <script>, so JS injection is fully blocked. style-src allows
+// 'unsafe-inline' because the login/consent/index templates embed <style>
+// blocks; inline CSS can't execute JS, so the residual risk is minimal.
+// frame-ancestors 'none' is the modern equivalent of X-Frame-Options: DENY
+// (kept both for older-browser coverage) — an IdP consent screen must never
+// be framable.
+func securityHeaders(next http.Handler) http.Handler {
+	const csp = "default-src 'self'; " +
+		"script-src 'self'; " +
+		"style-src 'self' 'unsafe-inline'; " +
+		"img-src 'self' data:; " +
+		"frame-ancestors 'none'; " +
+		"base-uri 'self'; " +
+		"form-action 'self'"
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		h := w.Header()
+		h.Set("Content-Security-Policy", csp)
+		h.Set("X-Frame-Options", "DENY")
+		h.Set("X-Content-Type-Options", "nosniff")
+		h.Set("Referrer-Policy", "strict-origin-when-cross-origin")
+		h.Set("Permissions-Policy", "geolocation=(), camera=(), microphone=()")
+		next.ServeHTTP(w, r)
 	})
 }
 

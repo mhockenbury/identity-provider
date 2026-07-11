@@ -220,6 +220,20 @@ false positives). Remaining trivy fs/image findings are unreachable deps +
 base-image CVEs — acceptable for a local-only lab; revisit gorilla/csrf
 CVE-2025-47909 (no fix yet, and we *do* use CSRF) when a patch ships.
 
+**DAST (ZAP baseline, 2026-07-10):** IdP :8080 → 0 High/FAIL. Added a
+`securityHeaders` middleware (`internal/http/router.go`) setting CSP,
+`X-Frame-Options: DENY` + `frame-ancestors 'none'` (clickjacking — matters
+for the consent screen), `X-Content-Type-Options: nosniff`, Referrer-Policy,
+Permissions-Policy. Cleared both Medium findings (9→6 warns, 58→61 pass).
+CSP allows `style-src 'unsafe-inline'` because the login/consent/index
+templates embed `<style>` blocks; `script-src` stays strict `'self'` (no
+inline scripts → JS injection blocked). Remaining warns are all Low/Info
+and intentionally left: COEP/COOP (can interfere with OAuth redirect flows,
+low value for a lab) + the `return_to` "potential XSS" hotspot (Info-only;
+not exploitable — html/template auto-escapes + validateReturnTo rejects
+cross-origin). docs-api :8083 is a bearer-only JSON API — nothing crawlable,
+0 findings of substance. Reports: `sec-reports/zap-idp*.html`.
+
 ## References
 
 - **In-repo:**
