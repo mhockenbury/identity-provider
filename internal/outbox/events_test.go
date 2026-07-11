@@ -85,6 +85,36 @@ func TestFromPayload_RoundTripGroupMembershipRemoved(t *testing.T) {
 	}
 }
 
+func TestFromPayload_RoundTripPermissionGranted(t *testing.T) {
+	original := outbox.PermissionGranted{
+		AppID: "docs", User: "user:alice", Relation: "viewer",
+		Object: "document:d1", ActorID: uuid.New(),
+	}
+	raw, _ := json.Marshal(original.Payload())
+	back, err := outbox.FromPayload(outbox.EventTypePermissionGranted, raw)
+	if err != nil {
+		t.Fatalf("FromPayload: %v", err)
+	}
+	if got, ok := back.(outbox.PermissionGranted); !ok || got != original {
+		t.Errorf("round trip: got %+v (%T), want %+v", got, back, original)
+	}
+}
+
+func TestFromPayload_RoundTripPermissionRevoked(t *testing.T) {
+	original := outbox.PermissionRevoked{
+		AppID: "docs", User: "group:eng#member", Relation: "editor",
+		Object: "folder:root", ActorID: uuid.New(),
+	}
+	raw, _ := json.Marshal(original.Payload())
+	back, err := outbox.FromPayload(outbox.EventTypePermissionRevoked, raw)
+	if err != nil {
+		t.Fatalf("FromPayload: %v", err)
+	}
+	if got, ok := back.(outbox.PermissionRevoked); !ok || got != original {
+		t.Errorf("round trip: got %+v (%T), want %+v", got, back, original)
+	}
+}
+
 func TestFromPayload_UnknownTypeReturnsError(t *testing.T) {
 	_, err := outbox.FromPayload("made_up_event", []byte(`{}`))
 	if err == nil {

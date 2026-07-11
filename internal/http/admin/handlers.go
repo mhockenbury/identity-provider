@@ -68,6 +68,8 @@ func Handler(d Deps) http.Handler {
 	r.Delete("/outbox/{id}", purgeOutbox(d))
 
 	r.Get("/permissions", listPermissions(d))
+	r.Post("/permissions", grantPermission(d))
+	r.Delete("/permissions", revokePermission(d))
 
 	r.Get("/clients", listClients(d))
 	r.Post("/clients", createClient(d))

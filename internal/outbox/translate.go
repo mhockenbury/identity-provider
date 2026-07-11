@@ -78,6 +78,29 @@ func Translate(e Event) ([]TupleOp, error) {
 			},
 		}}, nil
 
+	case PermissionGranted:
+		// The event already carries FGA-shaped fields (User/Relation/
+		// Object are full identifiers), so translation is a direct
+		// pass-through — no prefixing like the group events need.
+		return []TupleOp{{
+			Kind: TupleOpWrite,
+			Tuple: client.ClientTupleKey{
+				User:     ev.User,
+				Relation: ev.Relation,
+				Object:   ev.Object,
+			},
+		}}, nil
+
+	case PermissionRevoked:
+		return []TupleOp{{
+			Kind: TupleOpDelete,
+			Tuple: client.ClientTupleKey{
+				User:     ev.User,
+				Relation: ev.Relation,
+				Object:   ev.Object,
+			},
+		}}, nil
+
 	default:
 		// Exhaustive switch — if you get here, an Event type was added
 		// without a matching Translate case. Treat as a bug.

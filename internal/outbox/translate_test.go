@@ -14,8 +14,8 @@ import (
 // Translate errors (rather than silently no-ops) on unknown event types.
 type fakeEvent struct{}
 
-func (fakeEvent) Type() outbox.EventType      { return "fake_event" }
-func (fakeEvent) Payload() map[string]any     { return nil }
+func (fakeEvent) Type() outbox.EventType  { return "fake_event" }
+func (fakeEvent) Payload() map[string]any { return nil }
 
 // --- GroupMembershipAdded translation ---
 
@@ -96,6 +96,61 @@ func TestTranslate_AddAndRemoveProduceIdenticalTuples(t *testing.T) {
 	}
 	if addOps[0].Kind == remOps[0].Kind {
 		t.Error("add and remove produced the same op kind — should differ")
+	}
+}
+
+// --- Permission grant/revoke translation ---
+
+func TestTranslate_PermissionGranted(t *testing.T) {
+	ev := outbox.PermissionGranted{
+		AppID: "docs", User: "user:alice", Relation: "viewer",
+		Object: "document:d1", ActorID: uuid.New(),
+	}
+	ops, err := outbox.Translate(ev)
+	if err != nil {
+		t.Fatalf("Translate: %v", err)
+	}
+	if len(ops) != 1 {
+		t.Fatalf("got %d ops, want 1", len(ops))
+	}
+	op := ops[0]
+	if op.Kind != outbox.TupleOpWrite {
+		t.Errorf("kind = %s, want write", op.Kind)
+	}
+	// The event's FGA-shaped fields pass through verbatim — no prefixing.
+	if op.Tuple.User != "user:alice" || op.Tuple.Relation != "viewer" || op.Tuple.Object != "document:d1" {
+		t.Errorf("tuple = %+v, want pass-through of user:alice/viewer/document:d1", op.Tuple)
+	}
+}
+
+func TestTranslate_PermissionRevoked(t *testing.T) {
+	ev := outbox.PermissionRevoked{
+		AppID: "docs", User: "user:alice", Relation: "viewer",
+		Object: "document:d1", ActorID: uuid.New(),
+	}
+	ops, err := outbox.Translate(ev)
+	if err != nil {
+		t.Fatalf("Translate: %v", err)
+	}
+	if ops[0].Kind != outbox.TupleOpDelete {
+		t.Errorf("kind = %s, want delete", ops[0].Kind)
+	}
+}
+
+// A grant and its matching revoke must produce the SAME tuple with
+// opposite kinds — else a revoke wouldn't cancel the earlier write.
+func TestTranslate_GrantAndRevokeProduceIdenticalTuples(t *testing.T) {
+	actor := uuid.New()
+	grant := outbox.PermissionGranted{AppID: "docs", User: "user:bob", Relation: "editor", Object: "folder:root", ActorID: actor}
+	revoke := outbox.PermissionRevoked{AppID: "docs", User: "user:bob", Relation: "editor", Object: "folder:root", ActorID: actor}
+
+	gOps, _ := outbox.Translate(grant)
+	rOps, _ := outbox.Translate(revoke)
+	if gOps[0].Tuple != rOps[0].Tuple {
+		t.Errorf("grant/revoke tuples differ:\n  grant:  %+v\n  revoke: %+v", gOps[0].Tuple, rOps[0].Tuple)
+	}
+	if gOps[0].Kind == rOps[0].Kind {
+		t.Error("grant and revoke produced the same op kind — should differ")
 	}
 }
 
