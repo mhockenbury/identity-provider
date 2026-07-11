@@ -346,6 +346,14 @@ your terminal directly), `make dev-serve` runs only the IdP. The other
 two services need a manual `LOG_FORMAT=pretty ./bin/<svc>` invocation
 in that case.
 
+### Security scanning
+
+`make sec-tools` installs the scanners, then `make security-scan` runs a
+layered static sweep (govulncheck, gosec, trivy fs/image, npm audit) and
+`make sec-dast` runs a ZAP baseline against the running app (needs
+`make dev-up`). Reports land in `sec-reports/` (gitignored). Workflow
+details + the current baseline are in `notes.md` §Security scanning.
+
 ## 10. Benchmarks
 
 N/A by scope.
