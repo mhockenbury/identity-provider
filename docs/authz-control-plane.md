@@ -208,6 +208,68 @@ Sources:
 6. **Explainer** (Check-guided walk → Expand-exhaustive stretch).
 7. **Model-management UI** — register/publish app modules; model/app registry.
 
+## Future enhancements (beyond the roadmap)
+
+Ideas surfaced but not yet scheduled. Roughly ranked by impact-per-effort
+for a system-design lab (this is subproject 2 of sysdesign-lab —
+"interview-grade artifact" is a real goal, so distributed-authz depth and
+observability score high). Captured here so they're recoverable cold.
+
+1. **Consistency & staleness on the FGA read path** *(highest technical
+   signal)*. Today grant→worker→FGA is eventually consistent and the UI
+   papers over it with an 800ms sleep. This is exactly the
+   Zanzibar/OpenFGA interview topic. OpenFGA supports a **consistency
+   preference** (`MINIMIZE_LATENCY` default vs `HIGHER_CONSISTENCY`) and
+   the concept of **Zookies / consistency tokens** to defeat the
+   *new-enemy problem* (you revoke access, but a stale replica still
+   answers `allowed`). Work: make docs-api's `Check` consistency-aware
+   (opt into higher consistency on security-sensitive reads), replace the
+   UI's `sleep(800)` with a designed choice (poll on a consistency token,
+   or accept-and-label staleness), and — the real deliverable — a writeup
+   of the staleness/new-enemy tradeoff with a Mermaid diagram. Turns a
+   hand-wave into a decision. Refs: OpenFGA docs "Consistency" +
+   "Zanzibar" new-enemy discussion.
+
+2. **Outbox observability + visible DLQ** *(operational story)*. The
+   worker has poison-pill quarantine but no metrics/health surface. Add a
+   Prometheus `/metrics` endpoint exposing **outbox lag** (age of oldest
+   unprocessed row), pending/failed counts, and FGA write latency; plus a
+   small "sync health" widget in the admin UI (reuses the existing
+   `/admin/api/outbox` data). Makes "how far behind is authz sync, and is
+   it healthy" demoable rather than asserted. Low-moderate effort.
+
+3. **Bulk grants + dry-run preview** *(differentiator over a CRUD form)*.
+   Real consoles onboard a team at once. Add bulk grant/revoke, and a
+   **dry-run**: before committing, compute "granting `editor` on
+   `folder:X` to `group:eng` would give these N users access to these M
+   docs" via `ListUsers`/`ListObjects`. The preview is a read-side
+   *simulation of a write* — genuinely interesting, and a strong demo.
+
+4. **Time-bound / conditional grants (ReBAC → ABAC)** *(compact, high
+   "modern FGA" signal)*. OpenFGA 1.x supports **conditional
+   relationships** (ABAC): a relation guarded by a CEL condition, e.g.
+   `viewer until <timestamp>` or `editor only from <ip range>`. Add one
+   conditioned relation to the model + a grant carrying the condition
+   context (the tuple already flows through the outbox; the event payload
+   grows a `condition` field). Small surface, shows ReBAC→ABAC fluency.
+   Note: conditioned tuples change the Write/Delete shape — `fga.Check`
+   would need a `context` param. Refs: OpenFGA "Conditions" / ABAC docs.
+
+5. **Interview writeup for this layer** *(arguably highest ROI for the
+   meta-goal)*. Per sysdesign-lab convention each subproject wants a
+   polished writeup + tradeoffs + diagram. This design doc is good
+   internal notes but not the artifact. A short "AuthZ control plane"
+   writeup — the modular-model decision, outbox-as-write-path,
+   direct-vs-inherited, and the traceability research finding (no native
+   "explain" endpoint) — with a Mermaid diagram is what makes this *count*
+   for interview prep. Cheaper than any feature; do it once the
+   audit-log/explainer round out the story.
+
+Also carried in the roadmap but worth restating as enhancements: the
+**model/app registry** (step 7) is what elevates "IdP with a docs model"
+to a genuine multi-app control plane — the strongest version of the whole
+thesis, but the heaviest and most speculative with only one app today.
+
 ## New/changed code (running list)
 
 - `internal/fga/model/` — modular DSL files + `fga.mod` (was `internal/fga/model.fga`)
