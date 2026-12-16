@@ -66,7 +66,7 @@ How to send an access token in `Authorization: Bearer` and how servers respond w
 ### [RFC 8693 — Token Exchange](https://www.rfc-editor.org/rfc/rfc8693)
 Lets a service swap one token for another (downscoped, or for a different audience). Powerful and under-used.
 
-- **Stretch trigger:** after core flows work; would add `grant_type=token_exchange` to `/token`
+- **Status:** implemented (delegation profile, `act` claim): `internal/oauth/exchange.go`, see [token-exchange.md](token-exchange.md)
 
 ### [WebAuthn (W3C)](https://www.w3.org/TR/webauthn-3/) / [RFC 8949 CBOR](https://www.rfc-editor.org/rfc/rfc8949)
 Passkeys. Large spec; we use `github.com/go-webauthn/webauthn`.

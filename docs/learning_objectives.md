@@ -143,7 +143,7 @@ to a specific resource, and calls docs-api on its own behalf. Test asserts
 docs-api distinguishes service-principal tokens from user tokens.
 
 ### Token exchange (RFC 8693)
-Stretch. Adds `grant_type=urn:ietf:params:oauth:grant-type:token-exchange`
+**Done (2026-12): delegation profile, see [token-exchange.md](token-exchange.md).** Originally a stretch. Adds `grant_type=urn:ietf:params:oauth:grant-type:token-exchange`
 to `/token`. Lets a service downscope an incoming user token for a further
 downstream call (`aud` change, scope subset) — the on-behalf-of pattern.
 Distinct from `client_credentials` above: that one acts as the service

@@ -72,8 +72,13 @@ func TestBuildDiscovery_AdvertisesOnlyImplementedFeatures(t *testing.T) {
 		t.Errorf("CodeChallengeMethodsSupported = %v, want [S256]", d.CodeChallengeMethodsSupported)
 	}
 
-	// Grant types: code + refresh. No client_credentials, no password, etc.
-	want := map[string]bool{"authorization_code": true, "refresh_token": true}
+	// Grant types: code + refresh + RFC 8693 token exchange (delegation).
+	// No client_credentials, no password, etc.
+	want := map[string]bool{
+		"authorization_code": true,
+		"refresh_token":      true,
+		"urn:ietf:params:oauth:grant-type:token-exchange": true,
+	}
 	if len(d.GrantTypesSupported) != len(want) {
 		t.Errorf("GrantTypesSupported = %v, want %v", d.GrantTypesSupported, want)
 	}

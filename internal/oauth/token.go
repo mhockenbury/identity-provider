@@ -32,6 +32,12 @@ type TokenConfig struct {
 	RefreshTokenTTL time.Duration
 	Issuer          string
 	UserInfo        UserInfoLookup
+	// SubjectTokens verifies subject_tokens for RFC 8693 token exchange.
+	// nil disables the grant.
+	SubjectTokens SubjectTokenVerifier
+	// ExchangedTokenTTL caps the lifetime of exchanged (delegated) tokens.
+	// The issued token never outlives its subject_token either.
+	ExchangedTokenTTL time.Duration
 }
 
 // TokenClientStore is the subset /token needs from the clients package.
@@ -79,8 +85,9 @@ type oauthError struct {
 }
 
 // Token handles POST /token. The endpoint multiplexes on grant_type:
-// "authorization_code" and "refresh_token". Other grants (password,
-// client_credentials, token_exchange) are out of scope.
+// "authorization_code", "refresh_token", and RFC 8693 token exchange
+// (delegation; see exchange.go). Other grants (password,
+// client_credentials) are out of scope.
 //
 // Client authentication accepts both client_secret_basic (Authorization
 // header) and client_secret_post (form field). Public clients send
@@ -128,6 +135,8 @@ func Token(cfg TokenConfig) http.HandlerFunc {
 			handleAuthCode(w, r, cfg, client)
 		case "refresh_token":
 			handleRefresh(w, r, cfg, client)
+		case GrantTypeTokenExchange:
+			handleTokenExchange(w, r, cfg, client)
 		case "":
 			writeOAuthError(w, http.StatusBadRequest, "invalid_request", "missing grant_type")
 		default:

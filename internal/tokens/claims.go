@@ -26,6 +26,20 @@ type AccessClaims struct {
 	BaseClaims
 	Scope    string `json:"scope,omitempty"`
 	ClientID string `json:"client_id,omitempty"`
+	// Act is the RFC 8693 §4.1 actor claim, present only on tokens issued
+	// by token exchange (delegation). sub stays the user; act.sub names the
+	// client acting on the user's behalf. Resource servers must treat a
+	// token with act as "actor acting for sub", never as sub directly.
+	Act *Actor `json:"act,omitempty"`
+}
+
+// Actor is the RFC 8693 actor claim. Nested Act would record a delegation
+// chain; this IdP issues single-level delegation only (exchanging an
+// already-delegated token is refused), so Act is always nil here. The field
+// exists so verifiers parse chains correctly if they ever appear.
+type Actor struct {
+	Sub string `json:"sub"`
+	Act *Actor `json:"act,omitempty"`
 }
 
 // IDClaims is the payload of an OpenID Connect ID token. Not sent to APIs;

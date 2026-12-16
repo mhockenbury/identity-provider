@@ -828,6 +828,16 @@ func runServe() error {
 		"", // any audience — see note above
 		nil,
 	)
+	// RFC 8693 token exchange: subject_tokens are our own access tokens.
+	// Audience is checked by the exchange handler against the requested
+	// resource, so the verifier itself accepts any audience.
+	tokenCfg.SubjectTokens = tokens.NewVerifier(
+		map[string]tokens.KeyResolver{cfg.issuerURL: selfResolver},
+		"",
+		nil,
+	)
+	tokenCfg.ExchangedTokenTTL = cfg.exchangedTokenTTL
+
 	userInfoCfg := oidc.UserInfoConfig{
 		Verifier:  userInfoVerifier,
 		UserStore: &userInfoOIDCAdapter{store: userStore},
@@ -939,17 +949,18 @@ func runServe() error {
 }
 
 type serveConfig struct {
-	databaseURL     string
-	kekHex          string
-	csrfKeyHex      string
-	issuerURL       string
-	httpAddr        string
-	allowedOrigins  []string
-	accessTokenTTL  time.Duration
-	idTokenTTL      time.Duration
-	refreshTokenTTL time.Duration
-	shutdownGrace   time.Duration
-	logLevel        slog.Level
+	databaseURL       string
+	kekHex            string
+	csrfKeyHex        string
+	issuerURL         string
+	httpAddr          string
+	allowedOrigins    []string
+	accessTokenTTL    time.Duration
+	exchangedTokenTTL time.Duration
+	idTokenTTL        time.Duration
+	refreshTokenTTL   time.Duration
+	shutdownGrace     time.Duration
+	logLevel          slog.Level
 
 	// fga is the OpenFGA connection for the admin permission inspector.
 	// Optional: if OPENFGA_STORE_ID is unset the server still starts and
@@ -1070,6 +1081,12 @@ func loadServeConfig() (serveConfig, error) {
 		return c, err
 	}
 	c.idTokenTTL, err = envDur("ID_TOKEN_TTL", 5*time.Minute)
+	if err != nil {
+		return c, err
+	}
+	// Delegated (token-exchange) tokens are short-lived: agents get minutes,
+	// never the user's full session.
+	c.exchangedTokenTTL, err = envDur("EXCHANGED_TOKEN_TTL", 5*time.Minute)
 	if err != nil {
 		return c, err
 	}

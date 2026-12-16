@@ -44,7 +44,7 @@ const pgUniqueViolation = "23505"
 // confidential clients always do.
 type Client struct {
 	ID            string
-	SecretHash    string   // empty for public clients
+	SecretHash    string // empty for public clients
 	RedirectURIs  []string
 	AllowedGrants []string
 	AllowedScopes []string
@@ -54,8 +54,13 @@ type Client struct {
 	// access token's `aud` claim — that's the *resource server's*
 	// identity, not the client's.
 	Resources []string
-	IsPublic  bool
-	CreatedAt time.Time
+	// ExchangeSubjectClients lists the clients whose access tokens this
+	// client may present as subject_token in an RFC 8693 token exchange.
+	// The authenticated client becomes the actor (act.sub) on the issued
+	// token, so this is the "who may act for whose users" policy.
+	ExchangeSubjectClients []string
+	IsPublic               bool
+	CreatedAt              time.Time
 }
 
 // Store is the clients package's persistence + policy surface. Handlers
@@ -111,14 +116,14 @@ func NewPostgresStore(pool *pgxpool.Pool) *PostgresStore {
 func (s *PostgresStore) GetByID(ctx context.Context, id string) (Client, error) {
 	const q = `
         SELECT id, COALESCE(secret_hash, ''), redirect_uris, allowed_grants,
-               allowed_scopes, resources, is_public, created_at
+               allowed_scopes, resources, exchange_subject_clients, is_public, created_at
         FROM clients
         WHERE id = $1`
 
 	var c Client
 	err := s.pool.QueryRow(ctx, q, id).Scan(
 		&c.ID, &c.SecretHash, &c.RedirectURIs, &c.AllowedGrants,
-		&c.AllowedScopes, &c.Resources, &c.IsPublic, &c.CreatedAt)
+		&c.AllowedScopes, &c.Resources, &c.ExchangeSubjectClients, &c.IsPublic, &c.CreatedAt)
 	if err != nil {
 		if errors.Is(err, pgx.ErrNoRows) {
 			return Client{}, ErrNotFound
@@ -162,7 +167,7 @@ func (s *PostgresStore) Authenticate(ctx context.Context, clientID, presentedSec
 func (s *PostgresStore) List(ctx context.Context) ([]Client, error) {
 	const q = `
         SELECT id, COALESCE(secret_hash, ''), redirect_uris, allowed_grants,
-               allowed_scopes, resources, is_public, created_at
+               allowed_scopes, resources, exchange_subject_clients, is_public, created_at
         FROM clients
         ORDER BY created_at`
 	rows, err := s.pool.Query(ctx, q)
@@ -175,7 +180,7 @@ func (s *PostgresStore) List(ctx context.Context) ([]Client, error) {
 	for rows.Next() {
 		var c Client
 		if err := rows.Scan(&c.ID, &c.SecretHash, &c.RedirectURIs, &c.AllowedGrants,
-			&c.AllowedScopes, &c.Resources, &c.IsPublic, &c.CreatedAt); err != nil {
+			&c.AllowedScopes, &c.Resources, &c.ExchangeSubjectClients, &c.IsPublic, &c.CreatedAt); err != nil {
 			return nil, fmt.Errorf("scan client: %w", err)
 		}
 		out = append(out, c)
@@ -213,16 +218,17 @@ func (s *PostgresStore) Create(ctx context.Context, c Client) (Client, string, e
 
 	const q = `
         INSERT INTO clients (id, secret_hash, redirect_uris, allowed_grants,
-                             allowed_scopes, resources, is_public)
-        VALUES ($1, NULLIF($2, ''), $3, $4, $5, $6, $7)
+                             allowed_scopes, resources, exchange_subject_clients, is_public)
+        VALUES ($1, NULLIF($2, ''), $3, $4, $5, $6, $7, $8)
         RETURNING id, COALESCE(secret_hash, ''), redirect_uris, allowed_grants,
-                  allowed_scopes, resources, is_public, created_at`
+                  allowed_scopes, resources, exchange_subject_clients, is_public, created_at`
 
 	var saved Client
 	err := s.pool.QueryRow(ctx, q,
-		c.ID, hash, c.RedirectURIs, c.AllowedGrants, c.AllowedScopes, c.Resources, c.IsPublic,
+		c.ID, hash, nonNilStrings(c.RedirectURIs), nonNilStrings(c.AllowedGrants), nonNilStrings(c.AllowedScopes),
+		nonNilStrings(c.Resources), nonNilStrings(c.ExchangeSubjectClients), c.IsPublic,
 	).Scan(&saved.ID, &saved.SecretHash, &saved.RedirectURIs, &saved.AllowedGrants,
-		&saved.AllowedScopes, &saved.Resources, &saved.IsPublic, &saved.CreatedAt)
+		&saved.AllowedScopes, &saved.Resources, &saved.ExchangeSubjectClients, &saved.IsPublic, &saved.CreatedAt)
 	if err != nil {
 		var pgErr *pgconn.PgError
 		if errors.As(err, &pgErr) && pgErr.Code == pgUniqueViolation {
@@ -244,12 +250,12 @@ func (s *PostgresStore) Update(ctx context.Context, id string, redirectURIs, all
             resources = $5
         WHERE id = $1
         RETURNING id, COALESCE(secret_hash, ''), redirect_uris, allowed_grants,
-                  allowed_scopes, resources, is_public, created_at`
+                  allowed_scopes, resources, exchange_subject_clients, is_public, created_at`
 
 	var c Client
 	err := s.pool.QueryRow(ctx, q, id, redirectURIs, allowedGrants, allowedScopes, resources).Scan(
 		&c.ID, &c.SecretHash, &c.RedirectURIs, &c.AllowedGrants,
-		&c.AllowedScopes, &c.Resources, &c.IsPublic, &c.CreatedAt)
+		&c.AllowedScopes, &c.Resources, &c.ExchangeSubjectClients, &c.IsPublic, &c.CreatedAt)
 	if err != nil {
 		if errors.Is(err, pgx.ErrNoRows) {
 			return Client{}, ErrNotFound
@@ -288,12 +294,12 @@ func (s *PostgresStore) RotateSecret(ctx context.Context, id string) (Client, st
         SET secret_hash = $2
         WHERE id = $1
         RETURNING id, COALESCE(secret_hash, ''), redirect_uris, allowed_grants,
-                  allowed_scopes, resources, is_public, created_at`
+                  allowed_scopes, resources, exchange_subject_clients, is_public, created_at`
 
 	var saved Client
 	err = s.pool.QueryRow(ctx, q, id, hash).Scan(
 		&saved.ID, &saved.SecretHash, &saved.RedirectURIs, &saved.AllowedGrants,
-		&saved.AllowedScopes, &saved.Resources, &saved.IsPublic, &saved.CreatedAt)
+		&saved.AllowedScopes, &saved.Resources, &saved.ExchangeSubjectClients, &saved.IsPublic, &saved.CreatedAt)
 	if err != nil {
 		return Client{}, "", fmt.Errorf("rotate secret: %w", err)
 	}
@@ -357,6 +363,20 @@ func (c Client) CheckScopes(requested []string) error {
 	return nil
 }
 
+// ErrExchangeSubjectNotAllowed is returned when a client may not exchange
+// tokens issued to the subject token's client.
+var ErrExchangeSubjectNotAllowed = errors.New("client may not exchange tokens issued to this client")
+
+// CheckExchangeSubject enforces the token-exchange delegation policy: the
+// subject token must have been issued to a client on this client's
+// ExchangeSubjectClients list.
+func (c Client) CheckExchangeSubject(subjectClientID string) error {
+	if subjectClientID != "" && slices.Contains(c.ExchangeSubjectClients, subjectClientID) {
+		return nil
+	}
+	return fmt.Errorf("%w: %q", ErrExchangeSubjectNotAllowed, subjectClientID)
+}
+
 // CheckResource enforces RFC 8707: the requested `resource` must be in
 // the client's registered Resources allowlist.
 func (c Client) CheckResource(resource string) error {
@@ -364,4 +384,14 @@ func (c Client) CheckResource(resource string) error {
 		return nil
 	}
 	return fmt.Errorf("%w: %q", ErrResourceNotAllowed, resource)
+}
+
+// nonNilStrings maps nil to an empty slice so NOT NULL text[] columns get
+// '{}' rather than NULL. Needed for clients that legitimately have no
+// entries, e.g. exchange-only agent clients with no redirect URIs.
+func nonNilStrings(s []string) []string {
+	if s == nil {
+		return []string{}
+	}
+	return s
 }
