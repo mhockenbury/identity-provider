@@ -35,6 +35,9 @@ type TokenConfig struct {
 	// SubjectTokens verifies subject_tokens for RFC 8693 token exchange.
 	// nil disables the grant.
 	SubjectTokens SubjectTokenVerifier
+	// Revocations is the kill switch: subject tokens issued before a user's
+	// session revocation at their client are refused. nil disables the check.
+	Revocations RevocationChecker
 	// ExchangedTokenTTL caps the lifetime of exchanged (delegated) tokens.
 	// The issued token never outlives its subject_token either.
 	ExchangedTokenTTL time.Duration

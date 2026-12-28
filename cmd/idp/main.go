@@ -93,6 +93,8 @@ func run(args []string) error {
 		return runUsers(args[1:])
 	case "clients":
 		return runClients(args[1:])
+	case "sessions":
+		return runSessions(args[1:])
 	case "groups":
 		return runGroups(args[1:])
 	case "fga":
@@ -842,6 +844,7 @@ func runServe() error {
 		nil,
 	)
 	tokenCfg.ExchangedTokenTTL = cfg.exchangedTokenTTL
+	tokenCfg.Revocations = refreshStore
 
 	userInfoCfg := oidc.UserInfoConfig{
 		Verifier:  userInfoVerifier,
@@ -1317,6 +1320,8 @@ Subcommands:
                                     as JSON on stdout
   clients list                      show all clients
   clients rotate-secret <id>        new secret for a confidential client (JSON on stdout)
+  sessions revoke <email> --client <id>
+                                    kill switch: revoke the user's sessions at a client
   groups create <name>              create a group
   groups list                       show all groups
   groups add-member <grp> <email>   add user (enqueues FGA outbox event)

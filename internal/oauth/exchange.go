@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/golang-jwt/jwt/v5"
+	"github.com/google/uuid"
 
 	"github.com/mhockenbury/identity-provider/internal/clients"
 	"github.com/mhockenbury/identity-provider/internal/tokens"
@@ -26,6 +27,12 @@ const (
 // checked by the handler against the request.
 type SubjectTokenVerifier interface {
 	Verify(ctx context.Context, raw string) (*tokens.AccessClaims, error)
+}
+
+// RevocationChecker reports a user's session revocation cutoff at a client
+// (the kill switch). Subject tokens issued at or before it are refused.
+type RevocationChecker interface {
+	RevokedBefore(ctx context.Context, userID uuid.UUID, clientID string) (time.Time, bool, error)
 }
 
 // handleTokenExchange implements a constrained RFC 8693 delegation profile:
@@ -86,6 +93,24 @@ func handleTokenExchange(w http.ResponseWriter, r *http.Request, cfg TokenConfig
 	if err != nil {
 		writeOAuthError(w, http.StatusBadRequest, "invalid_grant", "subject_token is invalid or expired")
 		return
+	}
+	if cfg.Revocations != nil {
+		uid, err := uuid.Parse(subject.Subject)
+		if err != nil {
+			writeOAuthError(w, http.StatusBadRequest, "invalid_grant", "subject_token has a malformed subject")
+			return
+		}
+		cutoff, revoked, err := cfg.Revocations.RevokedBefore(r.Context(), uid, subject.ClientID)
+		if err != nil {
+			// Fail closed: if we can't tell whether the session was revoked, don't delegate.
+			slog.ErrorContext(r.Context(), "token exchange: revocation lookup", "err", err)
+			writeOAuthError(w, http.StatusInternalServerError, "server_error", "")
+			return
+		}
+		if revoked && (subject.IssuedAt == nil || !subject.IssuedAt.Time.After(cutoff)) {
+			writeOAuthError(w, http.StatusBadRequest, "invalid_grant", "the user's session was revoked; sign in again")
+			return
+		}
 	}
 	if subject.Act != nil {
 		writeOAuthError(w, http.StatusBadRequest, "invalid_grant", "subject_token is already delegated; chained delegation is not supported")

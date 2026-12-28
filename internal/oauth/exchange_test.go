@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/golang-jwt/jwt/v5"
+	"github.com/google/uuid"
 
 	"github.com/mhockenbury/identity-provider/internal/clients"
 	"github.com/mhockenbury/identity-provider/internal/oauth"
@@ -262,5 +263,48 @@ func TestTokenExchange_DisabledWhenNotConfigured(t *testing.T) {
 	f.cfg.SubjectTokens = nil
 	if rec, body := f.post(t, "agent-coder", baseForm()); rec.Code != 400 || body["error"] != "unsupported_grant_type" {
 		t.Fatalf("status %d body %v", rec.Code, body)
+	}
+}
+
+// exRevocations is a fake kill-switch store.
+type exRevocations struct {
+	cutoff time.Time
+	err    error
+}
+
+func (r exRevocations) RevokedBefore(context.Context, uuid.UUID, string) (time.Time, bool, error) {
+	return r.cutoff, !r.cutoff.IsZero(), r.err
+}
+
+func TestTokenExchange_KillSwitch(t *testing.T) {
+	const uid = "6f1c1b8e-2f7a-4c1e-9a9e-3c2d1b0a9f8e"
+	issued := time.Now().Add(-time.Minute)
+	subj := userToken("foreman", "agentgate", "tools:read", time.Hour, nil)
+	subj.Subject = uid
+	subj.IssuedAt = jwt.NewNumericDate(issued)
+
+	cases := []struct {
+		name   string
+		rev    exRevocations
+		status int
+		code   string
+	}{
+		{"no revocation", exRevocations{}, 200, ""},
+		{"revoked after the token was issued", exRevocations{cutoff: issued.Add(time.Second)}, 400, "invalid_grant"},
+		{"revoked before the token was issued (re-login)", exRevocations{cutoff: issued.Add(-time.Hour)}, 200, ""},
+		{"lookup failure fails closed", exRevocations{err: errors.New("db down")}, 500, "server_error"},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			f := newExFixture()
+			f.cfg.SubjectTokens.(exVerifier)["uuid-tok"] = subj
+			f.cfg.Revocations = tc.rev
+			form := baseForm()
+			form.Set("subject_token", "uuid-tok")
+			rec, body := f.post(t, "agent-coder", form)
+			if rec.Code != tc.status || (tc.code != "" && body["error"] != tc.code) {
+				t.Fatalf("status %d body %v", rec.Code, body)
+			}
+		})
 	}
 }

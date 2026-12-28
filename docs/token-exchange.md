@@ -48,6 +48,13 @@ No refresh token.
 | Scopes ⊆ subject's scopes **and** ⊆ actor's allowed scopes | Exchange only narrows | `invalid_scope` |
 | Lifetime = min(`EXCHANGED_TOKEN_TTL`, subject's remaining life), default 5 min | Delegated tokens never outlive the grant | `invalid_grant` if ≈ 0 |
 
+## Kill switch
+`idp sessions revoke <email> --client <id>` revokes the user's refresh tokens at that client **and** records
+`session_revocations.revoked_before = now()`. Token exchange then refuses any subject token issued at or before
+the cutoff (and fails closed if the lookup errors), so delegated access ends within one delegated-token lifetime
+(+ the resource server's clock-skew leeway). Without the cutoff, an already-issued access token kept minting
+delegated tokens until it expired (found by agentgate's attack eval). Re-login works: newer tokens pass.
+
 ## Data model
 
 Migration `0005_token_exchange.sql` adds `clients.exchange_subject_clients TEXT[]` (default empty: a client
