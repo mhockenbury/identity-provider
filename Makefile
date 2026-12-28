@@ -270,6 +270,11 @@ dev-grant: build
 #
 # migrate-docs runs before dev-grant so the seeded folder/document IDs
 # the grants reference actually exist in postgres-docs.
+# agentgate/foreman delegation clients (RFC 8693). Prints agent client
+# secrets as JSON on stdout; pipe into foreman:  make -s dev-agentgate | foreman creds import
+dev-agentgate: build check-deps-idp
+	@. "$(DEV_ENV_FILE)" && ./scripts/dev_agentgate_clients.sh
+
 dev-all: dev-secrets dev-reset dev-key dev-user dev-admin dev-fga migrate-docs dev-grant
 	@echo
 	@echo "=== dev environment ready ==="

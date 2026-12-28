@@ -11,6 +11,9 @@
 //	idp users list                                  — list all users (with admin flag)
 //	idp users promote <email>                       — set is_admin=true (gates `admin` scope)
 //	idp users demote <email>                        — set is_admin=false
+//	idp clients create --id <id> --grant <g> [...]   — create an OAuth client (secret printed once)
+//	idp clients list                                — list clients
+//	idp clients rotate-secret <id>                  — new secret for a confidential client
 //	idp groups create <name>                        — create a group
 //	idp groups list                                  — list all groups
 //	idp groups add-member <group> <user-email>       — add user to group (enqueues outbox event)
@@ -88,6 +91,8 @@ func run(args []string) error {
 		return runKeys(args[1:])
 	case "users":
 		return runUsers(args[1:])
+	case "clients":
+		return runClients(args[1:])
 	case "groups":
 		return runGroups(args[1:])
 	case "fga":
@@ -1306,6 +1311,12 @@ Subcommands:
   users list                        show all users (with admin flag)
   users promote <email>             set is_admin=true (gates the 'admin' scope)
   users demote <email>              set is_admin=false
+  clients create --id <id> --grant <g> [--public] [--redirect-uri u]... [--scope s]...
+                 [--resource r]... [--exchange-subject client]...
+                                    create an OAuth client; confidential secret printed ONCE
+                                    as JSON on stdout
+  clients list                      show all clients
+  clients rotate-secret <id>        new secret for a confidential client (JSON on stdout)
   groups create <name>              create a group
   groups list                       show all groups
   groups add-member <grp> <email>   add user (enqueues FGA outbox event)
