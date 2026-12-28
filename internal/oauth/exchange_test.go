@@ -198,6 +198,18 @@ func TestTokenExchange_TTLNeverOutlivesSubject(t *testing.T) {
 	}
 }
 
+func TestTokenExchange_NarrowsToSubResource(t *testing.T) {
+	f := newExFixture()
+	form := baseForm()
+	form.Set("resource", "agentgate/run-123")
+	if rec, body := f.post(t, "agent-coder", form); rec.Code != http.StatusOK {
+		t.Fatalf("status %d body %v", rec.Code, body)
+	}
+	if aud := f.signer.claims.Audience; len(aud) != 1 || aud[0] != "agentgate/run-123" {
+		t.Fatalf("aud = %v, want the run-bound sub-resource", aud)
+	}
+}
+
 func TestTokenExchange_Rejections(t *testing.T) {
 	cases := []struct {
 		name    string
@@ -216,6 +228,8 @@ func TestTokenExchange_Rejections(t *testing.T) {
 		{"no resource", "agent-coder", func(v url.Values) { v.Del("resource") }, 400, "invalid_target"},
 		{"two resources", "agent-coder", func(v url.Values) { v.Add("resource", "docs-api") }, 400, "invalid_target"},
 		{"resource not registered for actor", "agent-coder", func(v url.Values) { v.Set("resource", "idp-admin") }, 400, "invalid_target"},
+		{"lookalike prefix is not a sub-resource", "agent-coder", func(v url.Values) { v.Set("resource", "agentgate-evil") }, 400, "invalid_target"},
+		{"sub-resource of another resource", "agent-coder", func(v url.Values) { v.Set("resource", "docs-api/x") }, 400, "invalid_target"},
 		{"subject token invalid", "agent-coder", func(v url.Values) { v.Set("subject_token", "forged") }, 400, "invalid_grant"},
 		{"subject already delegated (no chains)", "agent-coder", func(v url.Values) { v.Set("subject_token", "delegated-tok") }, 400, "invalid_grant"},
 		{"subject for another resource", "agent-coder", func(v url.Values) { v.Set("subject_token", "user-tok-docs") }, 400, "invalid_grant"},

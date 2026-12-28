@@ -77,8 +77,8 @@ func handleTokenExchange(w http.ResponseWriter, r *http.Request, cfg TokenConfig
 		return
 	}
 	resource := form.Get("resource")
-	if err := client.CheckResource(resource); err != nil {
-		writeOAuthError(w, http.StatusBadRequest, "invalid_target", err.Error())
+	if !coversAny(client.Resources, resource) {
+		writeOAuthError(w, http.StatusBadRequest, "invalid_target", "resource not registered for this client: "+resource)
 		return
 	}
 
@@ -91,7 +91,7 @@ func handleTokenExchange(w http.ResponseWriter, r *http.Request, cfg TokenConfig
 		writeOAuthError(w, http.StatusBadRequest, "invalid_grant", "subject_token is already delegated; chained delegation is not supported")
 		return
 	}
-	if ok, _ := subject.HasAudience(resource); !ok {
+	if !coversAny(subject.Audience, resource) {
 		writeOAuthError(w, http.StatusBadRequest, "invalid_grant", "subject_token was not issued for this resource")
 		return
 	}
@@ -175,4 +175,22 @@ func writeExchangeResponse(w http.ResponseWriter, resp exchangeResponse) {
 	w.WriteHeader(http.StatusOK)
 	// #nosec G117 -- access_token is the RFC 8693 §2.2.1 response payload.
 	_ = json.NewEncoder(w).Encode(resp)
+}
+
+// covers reports whether a grant for resource `granted` covers `requested`:
+// the same resource, or a narrower sub-resource "granted/<anything>". This
+// lets an exchange bind a token to one instance of a resource server (e.g.
+// one agentgate run: "agentgate/<run-id>") so a token leaked from one run
+// is useless at another. Exchange can only narrow; never the other way.
+func covers(granted, requested string) bool {
+	return requested == granted || strings.HasPrefix(requested, granted+"/")
+}
+
+func coversAny(granted []string, requested string) bool {
+	for _, g := range granted {
+		if covers(g, requested) {
+			return true
+		}
+	}
+	return false
 }

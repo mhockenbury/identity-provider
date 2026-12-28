@@ -40,6 +40,7 @@ No refresh token.
 | **The actor is the authenticated client**; `actor_token` is refused | The actor can't be asserted by a request parameter | `invalid_request` |
 | `subject_token_type` must be access_token; only access tokens are issued | Narrow profile | `invalid_request` |
 | Exactly one `resource`, registered for the actor (RFC 8707); `audience` refused | One audience per token | `invalid_target` |
+| A registered resource `R` also covers sub-resources `R/<id>` (for the actor's allowlist and the subject's `aud`) | Lets an exchange bind a token to ONE instance, e.g. one agentgate run (`agentgate/<run>`), so a leaked token is useless at other runs. Narrowing only; `R-evil` or `other/x` are not covered | `invalid_target` / `invalid_grant` |
 | Subject token valid (signature, issuer, time) | | `invalid_grant` |
 | **Subject token not already delegated** (has no `act`) | No chained delegation: an agent can't launder authority through another agent | `invalid_grant` |
 | Subject token's `aud` includes the requested resource | The user authorized access to *this* resource | `invalid_grant` |
