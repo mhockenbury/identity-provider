@@ -111,6 +111,11 @@ func ConsentGET(cfg ConsentConfig) http.HandlerFunc {
 			return
 		}
 
+		// The consent form's redirect chain ends at the client's (validated,
+		// registered) redirect_uri; let the browser follow it.
+		if origin := redirectOrigin(redirectURI); origin != "" {
+			w.Header().Set("Content-Security-Policy", contentSecurityPolicy(origin))
+		}
 		renderConsent(w, r, cfg.Templates, consentPage{
 			CSRFField:   csrf.TemplateField(r),
 			ClientID:    clientID,
@@ -269,4 +274,14 @@ func filterScope(s []string, v string) []string {
 		}
 	}
 	return out
+}
+
+// redirectOrigin returns scheme://host[:port] of an http(s) redirect URI, or ""
+// for anything else (custom schemes are not navigations CSP restricts here).
+func redirectOrigin(redirectURI string) string {
+	u, err := url.Parse(redirectURI)
+	if err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Host == "" {
+		return ""
+	}
+	return u.Scheme + "://" + u.Host
 }

@@ -258,13 +258,7 @@ func accessLog(next http.Handler) http.Handler {
 // (kept both for older-browser coverage) — an IdP consent screen must never
 // be framable.
 func securityHeaders(next http.Handler) http.Handler {
-	const csp = "default-src 'self'; " +
-		"script-src 'self'; " +
-		"style-src 'self' 'unsafe-inline'; " +
-		"img-src 'self' data:; " +
-		"frame-ancestors 'none'; " +
-		"base-uri 'self'; " +
-		"form-action 'self'"
+	csp := contentSecurityPolicy()
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		h := w.Header()
 		h.Set("Content-Security-Policy", csp)
@@ -274,6 +268,25 @@ func securityHeaders(next http.Handler) http.Handler {
 		h.Set("Permissions-Policy", "geolocation=(), camera=(), microphone=()")
 		next.ServeHTTP(w, r)
 	})
+}
+
+// contentSecurityPolicy builds the CSP. formActionExtra adds origins to
+// form-action: browsers (Chrome) apply form-action to every redirect after a
+// form submission, so a page whose form ends in a redirect to an OAuth
+// client on another origin (consent → /authorize → redirect_uri) must allow
+// that origin, or the browser aborts the final hop.
+func contentSecurityPolicy(formActionExtra ...string) string {
+	formAction := "'self'"
+	for _, o := range formActionExtra {
+		formAction += " " + o
+	}
+	return "default-src 'self'; " +
+		"script-src 'self'; " +
+		"style-src 'self' 'unsafe-inline'; " +
+		"img-src 'self' data:; " +
+		"frame-ancestors 'none'; " +
+		"base-uri 'self'; " +
+		"form-action " + formAction
 }
 
 // healthHandler returns 200 when configured dependencies respond.

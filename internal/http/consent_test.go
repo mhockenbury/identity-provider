@@ -312,3 +312,24 @@ func TestConsentPOST_InvalidDecisionRejected(t *testing.T) {
 		t.Errorf("status = %d, want 400", rec.Code)
 	}
 }
+
+// Chrome applies form-action to the redirects after a form post, so the consent
+// page must allow the client's registered redirect origin, and only that.
+func TestConsentGET_FormActionAllowsClientOrigin(t *testing.T) {
+	cfg, _, sessStore, _, _, sess := newConsentFixture(t)
+	h := myhttp.ConsentGET(cfg)
+	base := httptest.NewRequest(http.MethodGet,
+		"/consent?client_id=localdev&redirect_uri=http://localhost:5173/callback&scope=openid&state=abc&return_to=/authorize?x=1", nil)
+	rec := httptest.NewRecorder()
+	h.ServeHTTP(rec, attachSession(base, sessStore, sess))
+	if rec.Code != http.StatusOK {
+		t.Fatalf("status = %d", rec.Code)
+	}
+	csp := rec.Header().Get("Content-Security-Policy")
+	if !strings.Contains(csp, "form-action 'self' http://localhost:5173;") && !strings.HasSuffix(csp, "form-action 'self' http://localhost:5173") {
+		t.Fatalf("CSP = %q, want form-action 'self' http://localhost:5173", csp)
+	}
+	if !strings.Contains(csp, "frame-ancestors 'none'") {
+		t.Fatalf("CSP lost its other directives: %q", csp)
+	}
+}
