@@ -788,6 +788,7 @@ func runServe() error {
 		BaseURL:    cfg.issuerURL,
 		SessionTTL: users.DefaultSessionTTL,
 		Secure:     secure,
+		Clients:    clientLookup,
 	}
 	consentCfg := myhttp.ConsentConfig{
 		Consent:   consentStore,

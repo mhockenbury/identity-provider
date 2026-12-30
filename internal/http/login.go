@@ -30,6 +30,9 @@ type LoginConfig struct {
 	// Secure is true when the server is reached over https. Passed to
 	// SetSessionCookie.
 	Secure bool
+	// Clients, if set, lets the login page allow a validated OAuth client's
+	// redirect origin in its CSP form-action (see loginFormActionOrigin).
+	Clients ClientLookup
 }
 
 // loginPage carries the data html/template gets for templates/login.html.
@@ -46,6 +49,7 @@ func LoginGET(cfg LoginConfig) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		returnTo := validateReturnTo(r.URL.Query().Get("return_to"), cfg.BaseURL)
 
+		setLoginCSP(w, r, cfg, returnTo)
 		renderLogin(w, r, cfg.Templates, loginPage{
 			CSRFField: csrf.TemplateField(r),
 			ReturnTo:  returnTo,
@@ -78,6 +82,7 @@ func LoginPOST(cfg LoginConfig) http.HandlerFunc {
 				slog.ErrorContext(r.Context(), "login authenticate", "err", err)
 			}
 			// Generic message; don't echo whether email existed.
+			setLoginCSP(w, r, cfg, returnTo) // before WriteHeader
 			w.WriteHeader(http.StatusUnauthorized)
 			renderLogin(w, r, cfg.Templates, loginPage{
 				CSRFField:    csrf.TemplateField(r),
@@ -114,6 +119,41 @@ func LoginPOST(cfg LoginConfig) http.HandlerFunc {
 // renderLogin executes templates/login.html into a buffer first, then
 // writes to the response. Buffering means a template error produces a
 // clean 500 instead of a half-written page.
+// setLoginCSP widens the login page's form-action to the OAuth client's
+// redirect origin when the login continues an authorization request. With
+// consent already on file, login POST -> /authorize -> redirect_uri goes
+// straight to the client, and Chrome applies form-action to that whole
+// redirect chain.
+func setLoginCSP(w http.ResponseWriter, r *http.Request, cfg LoginConfig, returnTo string) {
+	if origin := loginFormActionOrigin(r.Context(), cfg, returnTo); origin != "" {
+		w.Header().Set("Content-Security-Policy", contentSecurityPolicy(origin))
+	}
+}
+
+// loginFormActionOrigin returns the redirect origin to allow, or "". Only
+// when return_to (already same-origin, via validateReturnTo) is this IdP's
+// /authorize URL for a known client whose redirect_uri is registered: an
+// attacker-crafted return_to can't add an arbitrary origin.
+func loginFormActionOrigin(ctx context.Context, cfg LoginConfig, returnTo string) string {
+	if cfg.Clients == nil || returnTo == "" {
+		return ""
+	}
+	u, err := url.Parse(returnTo)
+	if err != nil || u.Path != "/authorize" {
+		return ""
+	}
+	q := u.Query()
+	clientID, redirectURI := q.Get("client_id"), q.Get("redirect_uri")
+	if clientID == "" || redirectURI == "" {
+		return ""
+	}
+	c, err := cfg.Clients.GetByID(ctx, clientID)
+	if err != nil || !containsExact(c.RedirectURIs, redirectURI) {
+		return ""
+	}
+	return redirectOrigin(redirectURI)
+}
+
 func renderLogin(w http.ResponseWriter, r *http.Request, t *Templates, data loginPage) {
 	var buf bytes.Buffer
 	if err := t.set.ExecuteTemplate(&buf, "login.html", data); err != nil {

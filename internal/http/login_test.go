@@ -286,3 +286,48 @@ func min(a, b int) int {
 	}
 	return b
 }
+
+// With consent on file, login POST -> /authorize -> redirect_uri goes straight to
+// the client, and Chrome applies form-action to that redirect chain. The login
+// page must allow the client's redirect origin, but only a validated one.
+func TestLogin_FormActionAllowsValidatedClientOrigin(t *testing.T) {
+	cfg, _, _ := newLoginFixture(t)
+	cfg.Clients = &fakeClientLookup{redirectURIs: []string{"http://127.0.0.1:47823/callback"}}
+	authorize := "/authorize?client_id=foreman&redirect_uri=" + url.QueryEscape("http://127.0.0.1:47823/callback") + "&response_type=code"
+	want := "form-action 'self' http://127.0.0.1:47823"
+
+	get := func(returnTo string) string {
+		rec := httptest.NewRecorder()
+		myhttp.LoginGET(cfg).ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/login?return_to="+url.QueryEscape(returnTo), nil))
+		return rec.Header().Get("Content-Security-Policy")
+	}
+	if csp := get(authorize); !strings.HasSuffix(csp, want) {
+		t.Fatalf("GET CSP = %q, want suffix %q", csp, want)
+	}
+
+	// Failed login re-renders the form: same policy, set before the 401.
+	form := url.Values{"email": {"alice@example.com"}, "password": {"wrong"}, "return_to": {authorize}}
+	req := httptest.NewRequest(http.MethodPost, "/login", strings.NewReader(form.Encode()))
+	req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+	rec := httptest.NewRecorder()
+	myhttp.LoginPOST(cfg).ServeHTTP(rec, req)
+	if rec.Code != http.StatusUnauthorized || !strings.HasSuffix(rec.Header().Get("Content-Security-Policy"), want) {
+		t.Fatalf("POST %d CSP = %q", rec.Code, rec.Header().Get("Content-Security-Policy"))
+	}
+
+	// Never widened for: an unregistered redirect_uri, a non-authorize path,
+	// an unknown client, or no return_to.
+	for name, rt := range map[string]string{
+		"unregistered redirect": "/authorize?client_id=foreman&redirect_uri=" + url.QueryEscape("https://evil.example/cb"),
+		"other path":            "/consent?client_id=foreman&redirect_uri=" + url.QueryEscape("http://127.0.0.1:47823/callback"),
+		"none":                  "",
+	} {
+		if csp := get(rt); csp != "" {
+			t.Errorf("%s: CSP = %q, want handler to leave it unset", name, csp)
+		}
+	}
+	cfg.Clients = &fakeClientLookup{err: errors.New("unknown client")}
+	if csp := get(authorize); csp != "" {
+		t.Errorf("unknown client: CSP = %q, want unset", csp)
+	}
+}
